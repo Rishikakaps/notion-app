@@ -1,0 +1,202 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import api from '../utils/api';
+import { useAuth } from '../context/AuthContext';
+import Sidebar from '../components/layout/Sidebar';
+import BlockEditor from '../components/blocks/BlockEditor';
+import { usePages } from '../context/PageContext';
+import { useSidebarOrg } from '../context/SidebarOrgContext';
+import { Share2, Sparkles, History, AlignCenter, StretchHorizontal, MessageSquare } from 'lucide-react';
+import AIPanel from '../components/shared/AIPanel';
+import ShareModal from '../components/shared/ShareModal';
+import EmojiPicker from '../components/shared/EmojiPicker';
+import CoverImage from '../components/shared/CoverImage';
+import VersionHistoryPanel from '../components/shared/VersionHistoryPanel';
+import CommentsPanel from '../components/shared/CommentsPanel';
+import Breadcrumb from '../components/shared/Breadcrumb';
+
+const PageView = () => {
+  const { id: pageId } = useParams();
+  const { user } = useAuth();
+  const { updatePage, pages } = usePages();
+  const { recordVisit, syncPageMeta } = useSidebarOrg();
+  const navigate = useNavigate();
+
+  const [page, setPage] = useState(null);
+  const [blocks, setBlocks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showAI, setShowAI] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showComments, setShowComments] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const titleRef = useRef(null);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([
+      api.get(`/pages/${pageId}`),
+      api.get(`/pages/${pageId}/blocks`)
+    ]).then(([pageRes, blocksRes]) => {
+      setPage(pageRes.data.data);
+      setBlocks(blocksRes.data.data || []);
+      recordVisit(pageId, pageRes.data.data);
+    }).catch(() => navigate('/home'))
+      .finally(() => setLoading(false));
+  }, [pageId]);
+
+  const handleTitleBlur = async () => {
+    const newTitle = titleRef.current?.innerText?.trim() || 'Untitled';
+    if (newTitle !== page?.title) {
+      try {
+        const res = await api.patch(`/pages/${pageId}`, { title: newTitle });
+        setPage(res.data.data);
+        updatePage(pageId, { title: newTitle });
+        syncPageMeta(pageId, { title: newTitle });
+      } catch (e) { console.error(e); }
+    }
+  };
+
+  const handleIconUpdate = async (icon) => {
+    try {
+      const res = await api.patch(`/pages/${pageId}`, { icon });
+      setPage(res.data.data);
+      updatePage(pageId, { icon });
+      syncPageMeta(pageId, { icon });
+    } catch (e) { console.error(e); }
+    setShowEmojiPicker(false);
+  };
+
+  const handleCoverUpdate = async (cover_url) => {
+    try {
+      const res = await api.patch(`/pages/${pageId}`, { cover_url });
+      setPage(res.data.data);
+    } catch (e) { console.error(e); }
+  };
+
+  const handleWidthToggle = async () => {
+    const next = !page?.full_width;
+    try {
+      const res = await api.patch(`/pages/${pageId}`, { full_width: next });
+      setPage(res.data.data);
+    } catch (e) { console.error(e); }
+  };
+
+  const canEdit = page?.owner_id === user?.id || page?.sharing === 'shared';
+
+  if (loading) return (
+    <div className="flex h-screen">
+      <Sidebar />
+      <div className="ml-60 flex-1 flex items-center justify-center">
+        <div className="w-5 h-5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen bg-white dark:bg-gray-950">
+      <Sidebar />
+      <div className="ml-60 flex-1 overflow-y-auto">
+
+        {/* Top bar */}
+        <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-2 bg-white/80 dark:bg-gray-950/80 backdrop-blur border-b border-gray-100 dark:border-gray-800">
+          {/* Breadcrumb */}
+          <Breadcrumb pages={pages} currentPage={page} />
+
+          {/* Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={handleWidthToggle} title={page?.full_width ? 'Switch to centered width' : 'Switch to full width'}
+              className="flex items-center gap-1 px-2 py-1 text-xs rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+              {page?.full_width ? <AlignCenter size={12} /> : <StretchHorizontal size={12} />}
+              {page?.full_width ? 'Centered' : 'Full width'}
+            </button>
+            <button onClick={() => setShowHistory(true)}
+              className="flex items-center gap-1 px-2 py-1 text-xs rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+              <History size={12} /> History
+            </button>
+            <button onClick={() => setShowComments(true)}
+              className="flex items-center gap-1 px-2 py-1 text-xs rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+              <MessageSquare size={12} /> Comments
+            </button>
+            <button onClick={() => setShowAI(true)}
+              className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-purple-50 text-purple-600 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300 transition-colors">
+              <Sparkles size={12} /> AI
+            </button>
+            <button onClick={() => setShowShare(true)}
+              className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 transition-colors">
+              <Share2 size={12} /> Share
+            </button>
+          </div>
+        </div>
+
+        {/* Cover image */}
+        <CoverImage
+          coverUrl={page?.cover_url}
+          canEdit={canEdit}
+          onUpdate={handleCoverUpdate}
+        />
+
+        {/* Page content */}
+        <div className={`mx-auto px-8 py-10 transition-all ${page?.full_width ? 'max-w-full' : 'max-w-3xl'}`}>
+
+          {/* Icon */}
+          <div className="relative inline-block mb-3">
+            <button
+              onClick={() => canEdit && setShowEmojiPicker(v => !v)}
+              className={`text-5xl leading-none ${canEdit ? 'hover:opacity-70 cursor-pointer transition-opacity' : ''}`}
+              title={canEdit ? 'Click to change icon' : ''}
+            >
+              {page?.icon || '📄'}
+            </button>
+            {showEmojiPicker && canEdit && (
+              <div className="absolute top-14 left-0 z-50">
+                <EmojiPicker
+                  current={page?.icon}
+                  onSelect={handleIconUpdate}
+                  onClose={() => setShowEmojiPicker(false)}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Title */}
+          <div
+            ref={titleRef}
+            contentEditable={canEdit}
+            suppressContentEditableWarning
+            onBlur={handleTitleBlur}
+            className="text-4xl font-bold text-gray-900 dark:text-gray-50 mb-8 outline-none empty:before:content-['Untitled'] empty:before:text-gray-300"
+            style={{ minHeight: '2.5rem' }}
+          >
+            {page?.title}
+          </div>
+
+          {/* Blocks */}
+          <BlockEditor
+            blocks={blocks}
+            setBlocks={setBlocks}
+            pageId={pageId}
+            canEdit={canEdit}
+          />
+        </div>
+      </div>
+
+      {showAI && <AIPanel pageId={pageId} blocks={blocks} onClose={() => setShowAI(false)} />}
+      {showShare && <ShareModal pageId={pageId} page={page} setPage={setPage} onClose={() => setShowShare(false)} />}
+      {showComments && <CommentsPanel pageId={pageId} onClose={() => setShowComments(false)} />}
+      {showHistory && (
+        <VersionHistoryPanel
+          pageId={pageId}
+          currentBlocks={blocks}
+          onRestore={(restored) => {
+            setPage(restored.page);
+            setBlocks(restored.blocks);
+          }}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default PageView;

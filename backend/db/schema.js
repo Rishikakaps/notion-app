@@ -1,0 +1,214 @@
+const { v4: uuidv4 } = require('uuid');
+
+function runSchema(db) {
+  // Users table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+  `);
+
+  // Pages table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pages (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT 'Untitled',
+      type TEXT NOT NULL DEFAULT 'page',
+      icon TEXT,
+      cover_url TEXT,
+      full_width INTEGER NOT NULL DEFAULT 0,
+      parent_id TEXT,
+      owner_id TEXT NOT NULL,
+      sharing TEXT NOT NULL DEFAULT 'private',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (owner_id) REFERENCES users(id),
+      FOREIGN KEY (parent_id) REFERENCES pages(id)
+    );
+  `);
+
+  // Blocks table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS blocks (
+      id TEXT PRIMARY KEY,
+      page_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      content TEXT,
+      color TEXT,
+      position INTEGER NOT NULL DEFAULT 0,
+      parent_block_id TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Page Versions table — snapshot-based version history
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS page_versions (
+      id TEXT PRIMARY KEY,
+      page_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      icon TEXT,
+      snapshot TEXT NOT NULL,
+      created_by TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    );
+  `);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_page_versions_page_id ON page_versions(page_id, created_at DESC);`);
+
+  // DB Properties table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS db_properties (
+      id TEXT PRIMARY KEY,
+      database_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      config TEXT,
+      position INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (database_id) REFERENCES pages(id) ON DELETE CASCADE
+    );
+  `);
+
+  // DB Rows table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS db_rows (
+      id TEXT PRIMARY KEY,
+      database_id TEXT NOT NULL,
+      page_id TEXT NOT NULL,
+      cells TEXT NOT NULL DEFAULT '{}',
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (database_id) REFERENCES pages(id) ON DELETE CASCADE,
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE
+    );
+  `);
+
+  // DB Cells table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS db_cells (
+      id TEXT PRIMARY KEY,
+      row_id TEXT NOT NULL,
+      property_id TEXT NOT NULL,
+      value TEXT,
+      FOREIGN KEY (row_id) REFERENCES db_rows(id) ON DELETE CASCADE,
+      FOREIGN KEY (property_id) REFERENCES db_properties(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Database View State — persists each user's sort/filter/active-view preference per database
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS database_view_state (
+      id TEXT PRIMARY KEY,
+      database_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      active_view TEXT DEFAULT 'table',
+      sorts TEXT DEFAULT '[]',
+      filters TEXT DEFAULT '[]',
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(database_id, user_id),
+      FOREIGN KEY (database_id) REFERENCES pages(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Per-user page interaction state — pinned flag and last-visited timestamp.
+  // Kept separate from `pages` since pinning/recents are personal, not shared workspace state.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_page_state (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      page_id TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      pinned_position INTEGER NOT NULL DEFAULT 0,
+      last_visited_at TEXT,
+      UNIQUE(user_id, page_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE
+    );
+  `);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_user_page_state_user ON user_page_state(user_id);`);
+
+  // Sidebar Folders — organizational layer independent of page parent_id hierarchy.
+  // A folder can nest inside another folder (parent_folder_id), and is owned per-user
+  // so each collaborator can organize their own sidebar view without affecting the other.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sidebar_folders (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      icon TEXT DEFAULT '📁',
+      kind TEXT NOT NULL DEFAULT 'custom',
+      parent_folder_id TEXT,
+      owner_id TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (parent_folder_id) REFERENCES sidebar_folders(id) ON DELETE CASCADE,
+      FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_sidebar_folders_owner ON sidebar_folders(owner_id);`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_sidebar_folders_parent ON sidebar_folders(parent_folder_id);`);
+
+  // Folder Items — links a page (any type: page, database, or inline-database page) to a folder.
+  // A page can belong to multiple folders since this is a tagging layer, not a move operation.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS folder_items (
+      id TEXT PRIMARY KEY,
+      folder_id TEXT NOT NULL,
+      page_id TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      added_by TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(folder_id, page_id),
+      FOREIGN KEY (folder_id) REFERENCES sidebar_folders(id) ON DELETE CASCADE,
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE,
+      FOREIGN KEY (added_by) REFERENCES users(id)
+    );
+  `);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_folder_items_folder ON folder_items(folder_id);`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_folder_items_page ON folder_items(page_id);`);
+
+  // Page Permissions table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS page_permissions (
+      id TEXT PRIMARY KEY,
+      page_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      level TEXT NOT NULL DEFAULT 'view',
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Comments table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS comments (
+      id TEXT PRIMARY KEY,
+      page_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Indexes
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_blocks_page_id ON blocks(page_id);
+    CREATE INDEX IF NOT EXISTS idx_db_rows_database_id ON db_rows(database_id);
+    CREATE INDEX IF NOT EXISTS idx_db_cells_row_id ON db_cells(row_id);
+    CREATE INDEX IF NOT EXISTS idx_pages_parent_id ON pages(parent_id);
+    CREATE INDEX IF NOT EXISTS idx_pages_owner_id ON pages(owner_id);
+  `);
+}
+
+module.exports = { runSchema };

@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Tiptap editor base */
+.ProseMirror {
+  outline: none;
+}
+.ProseMirror p {
+  margin: 0;
+  min-height: 1.5em;
+}
+.ProseMirror br,
+.rich-text-render br {
+  display: block;
+  content: "";
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #aaa;
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+/* Rich text rendering — both in editor and read-only */
+.ProseMirror strong,
+.rich-text-render strong { font-weight: 600; }
+
+.ProseMirror em,
+.rich-text-render em { font-style: italic; }
+
+.ProseMirror u,
+.rich-text-render u { text-decoration: underline; }
+
+.ProseMirror s,
+.rich-text-render s { text-decoration: line-through; color: #9ca3af; }
+
+.ProseMirror code,
+.rich-text-render code {
+  font-family: 'Fira Code', 'Courier New', monospace;
+  font-size: 0.875em;
+  background: rgba(135, 131, 120, 0.15);
+  color: #eb5757;
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+}
+
+.ProseMirror a,
+.rich-text-render a {
+  color: #2563eb;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ProseMirror mark,
+.rich-text-render mark {
+  background: #fef08a;
+  border-radius: 2px;
+  padding: 0.1em 0.1em;
+}
+
+/* Dark mode */
+.dark .ProseMirror code,
+.dark .rich-text-render code {
+  background: rgba(255,255,255,0.1);
+  color: #f87171;
+}
+
+.dark .ProseMirror a,
+.dark .rich-text-render a { color: #60a5fa; }
+
+.dark .ProseMirror mark,
+.dark .rich-text-render mark { background: #854d0e; color: #fef08a; }
+
+/* ─── Numbered list auto-counter ─────────────────────────────────────────── */
+/* Reset counter at start of a numbered group */
+.notion-numbered-item:not(.notion-numbered-item + .notion-numbered-item) {
+  counter-reset: notion-list;
+}
+.notion-numbered-item {
+  counter-increment: notion-list;
+}
+.notion-numbered-counter::before {
+  content: counter(notion-list) ".";
+}
+
+/* ─── Column layout ──────────────────────────────────────────────────────── */
+/* Ensure images inside columns don't bleed out */
+.notion-column img {
+  max-width: 100%;
+  height: auto;
+}

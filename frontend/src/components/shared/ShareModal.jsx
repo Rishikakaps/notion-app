@@ -1,0 +1,80 @@
+import React, { useState } from 'react';
+import { X, Globe, Lock, Users, Copy, Check } from 'lucide-react';
+import api from '../../utils/api';
+
+const SHARING_OPTIONS = [
+  { value: 'private', label: 'Private', desc: 'Only you can access', Icon: Lock },
+  { value: 'shared', label: 'Shared', desc: 'Both users can view & edit', Icon: Users },
+  { value: 'public', label: 'Public', desc: 'Anyone with the link', Icon: Globe },
+];
+
+const ShareModal = ({ pageId, page, setPage, onClose }) => {
+  const [sharing, setSharing] = useState(page?.sharing || 'private');
+  const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const publicUrl = `${window.location.origin}/public/${pageId}`;
+
+  const save = async (val) => {
+    setSharing(val);
+    setSaving(true);
+    try {
+      const res = await api.patch(`/pages/${pageId}`, { sharing: val });
+      setPage?.(res.data.data);
+    } catch (e) { console.error(e); }
+    finally { setSaving(false); }
+  };
+
+  const copy = () => {
+    navigator.clipboard.writeText(publicUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm" onClick={onClose}>
+      <div className="bg-white dark:bg-gray-900 rounded-xl shadow-2xl w-full max-w-sm mx-4"
+        onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+          <span className="font-medium text-sm text-gray-800 dark:text-gray-200">Share settings</span>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"><X size={15} /></button>
+        </div>
+
+        <div className="p-4 space-y-2">
+          {SHARING_OPTIONS.map(({ value, label, desc, Icon }) => (
+            <button key={value} onClick={() => save(value)}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors text-left
+                ${sharing === value ? 'border-blue-400 bg-blue-50 dark:bg-blue-900/20 dark:border-blue-500' : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}`}>
+              <Icon size={15} className={sharing === value ? 'text-blue-500' : 'text-gray-400'} />
+              <div>
+                <div className={`text-sm font-medium ${sharing === value ? 'text-blue-700 dark:text-blue-300' : 'text-gray-700 dark:text-gray-300'}`}>{label}</div>
+                <div className="text-xs text-gray-400">{desc}</div>
+              </div>
+              {sharing === value && <div className="ml-auto w-2 h-2 rounded-full bg-blue-500" />}
+            </button>
+          ))}
+        </div>
+
+        {sharing === 'public' && (
+          <div className="px-4 pb-4">
+            <div className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+              <span className="flex-1 text-xs text-gray-500 truncate">{publicUrl}</span>
+              <button onClick={copy} className="text-gray-400 hover:text-gray-600 shrink-0">
+                {copied ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="px-4 pb-4">
+          <button onClick={onClose}
+            className="w-full py-2 text-sm rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
+            {saving ? 'Saving...' : 'Done'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default ShareModal;
