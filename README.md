@@ -1,71 +1,71 @@
-# Notion Clone — Self-Hosted
+# Personal connected workspace
 
-A personal Notion-like workspace for two users, running on Docker.
+A self-hosted Notion-like web workspace built with React, Express and SQLite. Designed for personal use, with an optional second account. No billing, Marketplace, enterprise administration or native companion app is required.
 
-## Prerequisites
-- Docker + Docker Compose installed
-- An Anthropic API key (for AI features) — get one at https://console.anthropic.com
+## Run with Docker
 
-## Setup
+1. Copy `.env.example` to `.env.local`. Set a unique password (12+ characters), `JWT_SECRET` (32+ random characters), and a separate random `TOKEN_ENCRYPTION_KEY` if connecting Google Calendar. Generate secrets with `openssl rand -hex 32`.
+2. Run `docker compose --env-file .env.local up --build`.
+3. Open http://localhost:3000 and log in with `USER1_NAME` / `USER1_PASS`.
 
-### 1. Configure your environment
-Copy the example env file and fill in your values:
-```bash
-cp .env.example .env
+SQLite and uploads persist in the `sqlite_data` volume. Stop with `docker compose --env-file .env.local down`; deleting the volume deletes your workspace. Back up existing data before upgrading: migrations run automatically at startup. Existing account passwords are preserved; change them in Settings.
+
+The backend port is bound to loopback by default. Use HTTPS and set `PUBLIC_APP_URL`, `GOOGLE_REDIRECT_URI` and `COOKIE_SECURE=true` when exposing the app outside your machine. Keep frontend and API on the same origin through the included nginx proxy. Public sharing intentionally exposes a page and inheriting descendants to anonymous readers; disable parent inheritance on a child to restrict it.
+
+The upstream repository tracks a legacy `.env`. Use fresh credentials in `.env.local` and rotate any active credentials that were committed. The backend reads `backend/.env` for local development or receives its environment from Compose.
+
+## What is included
+
+- Pages and nested pages, page mentions/backlinks, public reading, inherited access, locking, archive, Trash/restore, fonts/width/cover positioning and page duplication.
+- Rich text and nested blocks, callouts, quotes, equations, files/media, tables, code highlighting, table of contents, synced blocks, undo/redo, retryable saves and revision conflicts that preserve the draft.
+- Database item pages with typed properties; reciprocal relations, rollups, bounded formulas, linked sources, independent saved views, nested filters, multiple sorts, templates and authenticated personal forms.
+- Table, board, calendar, list, gallery, timeline, chart, map, feed and dashboard layouts. Timeline edits date ranges; map displays stored coordinates, with no geocoding service required.
+- Threaded comments, resolution/reactions, content search, stable block anchors in history, upload access checks, export and import.
+- Google Calendar reading and explicit publishing of a dated database item to a dedicated app-created calendar.
+
+See [implementation status](docs/implementation-status.md) for supported workflows and remaining gaps.
+
+## Google Calendar setup
+
+1. In Google Cloud, create/select a project, enable the Google Calendar API, and configure an OAuth consent screen. For an app in testing, add your Google account as a test user.
+2. Create an OAuth **Web application** client. Add the exact redirect URI, for example `http://localhost:3000/api/calendar/callback`. For hosted use, use the HTTPS workspace origin.
+3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `PUBLIC_APP_URL` and `TOKEN_ENCRYPTION_KEY` on the backend, then restart it. Keep the encryption key stable across restarts.
+4. Open **Settings → Google Calendar → Connect**, sign in and grant consent. **Google Calendar** in the sidebar shows events from your selected calendar and date range (maximum 93 days; 250 events, with a truncation notice).
+5. Open a database item with a valid Date property. Under its properties, choose the date and explicitly publish/update it. The app creates a Google calendar named **Personal workspace** on first publish. Repeating the action updates that item's linked event.
+
+Requested scopes read existing events/calendar names and write only app-created calendars. The app does not edit existing calendars or automatically sync in either direction. All-day date ranges use Google's exclusive end date. Timed dates retain their instant and default to a one-hour event when no end is supplied. Disconnect revokes credentials; published Google events remain. Reconnecting resets local event links, so a subsequent publish creates a new dedicated calendar.
+
+[Google Calendar API scope reference](https://developers.google.com/workspace/calendar/api/auth).
+
+Google credentials are encrypted at rest. OAuth state uses a short-lived, user-bound PKCE request. Live OAuth consent and Google API calls must be verified with your own configured project/account; automated tests use mocks and do not contact Google.
+
+## Export, import and backups
+
+Settings downloads `personal-workspace.zip`: structured pages, blocks, properties, rows, source links, saved views, templates, forms, comments and uploads, plus readable text extracts. Passwords, account records, grants and Google tokens are excluded. Import this ZIP through **Import** in the sidebar. It creates new IDs and private copies under the signed-in account, preserves internal connections and reports migration notices.
+
+Notion **Markdown & CSV** ZIP exports are also accepted, including multiline CSV fields, page hierarchy and linked row bodies. Notion exports do not preserve every original type, formula, view or relation; the importer reports this limitation. Standalone CSV files are not accepted. Limits: 100 MB upload/expanded data, 5,000 archive entries and 10,000 CSV rows.
+
+For a full disaster-recovery backup including authentication and encrypted OAuth credentials, stop the containers and back up the entire data volume together with your encryption secrets. Portable workspace export is a content migration format, not a full server backup. Legacy GitHub backups are disabled unless `GITHUB_BACKUP_ENABLED=true`; when enabled, they use a consistent SQLite snapshot and restore only if no local database exists. Use only a private backup repository. Remote backup execution is not part of the automated tests.
+
+## Local development and checks
+
+Use Node.js 22. Native `better-sqlite3` dependencies must be installed with the same Node major used to run the backend.
+
+```sh
+npm ci --prefix backend
+npm ci --prefix frontend
+cp .env.example backend/.env
+# Edit backend/.env, then run in separate terminals:
+cd backend && npm run dev
+cd frontend && npm run dev
 ```
 
-Edit `.env`:
-```
-USER1_NAME=yourname
-USER1_PASS=yourpassword
-USER2_NAME=partnername
-USER2_PASS=partnerpassword
-JWT_SECRET=any-long-random-string-here
-ANTHROPIC_API_KEY=sk-ant-...
+Vite proxies `/api` to `127.0.0.1:3001`; set `API_PROXY_TARGET` when needed. The production frontend uses nginx on port 3000. Optional AI requires `ANTHROPIC_API_KEY`; no external model call is needed for ordinary page/database use.
+
+```sh
+npm test --prefix backend
+npm test --prefix frontend
+npm run build --prefix frontend
 ```
 
-### 2. Start the app
-```bash
-docker compose up --build
-```
-
-First build takes ~2 minutes. After that, starts in seconds.
-
-### 3. Access it
-- **Your machine:** http://localhost:3000
-- **Your girlfriend's device (same WiFi):** http://YOUR_LOCAL_IP:3000
-
-To find your local IP:
-- Mac: `ipconfig getifaddr en0`
-- Windows: `ipconfig` → look for IPv4 Address
-- Linux: `ip addr show`
-
----
-
-## Features
-
-- 📄 **Pages** — create pages with blocks (text, headings, checklists, code, images, etc.)
-- 🗄️ **Databases** — table, board (kanban), and calendar views
-- 🔗 **Share pages** — private, shared between both users, or public link
-- 🤖 **AI** — summarize, rewrite, expand, translate, or ask questions about any page
-- 🌙 **Dark mode** — toggle in the sidebar
-
-## Sharing pages with your girlfriend
-
-1. Open any page → click **Share** in the top bar
-2. Set to **Shared** — she can now see and edit it
-3. Set to **Public** — generates a link anyone can read (no login)
-
-Public pages are accessible at: `http://localhost:3000/public/{page-id}`
-
-## Stopping the app
-```bash
-docker compose down
-```
-
-Your data is saved in a Docker volume (`sqlite_data`) and persists across restarts.
-
-## Resetting all data
-```bash
-docker compose down -v
-```
+Tests use temporary synthetic databases and mocked Google clients. They cover access boundaries, canonical page/row identity, reciprocal relations, rollups/formulas, filters/sorts/pagination, view independence, templates/forms, import/export round trips, OAuth state/encryption, date publishing and editor save-queue failures.

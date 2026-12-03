@@ -1,148 +1,230 @@
-import React, { useState, useRef } from 'react';
-import { Plus, Settings2, X, Check } from 'lucide-react';
-import api from '../../utils/api';
-import CellEditor from './CellEditor';
-
-// Shared table view — used by the full DatabaseView page and InlineDatabaseBlock alike.
-// `compact` trims it down for embedded use (fewer columns shown, smaller add-row affordance).
-const TableView = ({ rows, properties, onCellChange, onRowClick, onNewRow, onEditOptions, setProperties, dbId, compact = false, allowAddProperty = true }) => {
-  const [addingProp, setAddingProp] = useState(false);
-  const [newPropName, setNewPropName] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-  const submittedRef = useRef(false); // guards against double-submit from Enter + blur firing together
-
-  const resetAddProp = () => {
-    setAddingProp(false);
-    setNewPropName('');
-    setError(null);
-    submittedRef.current = false;
+import React from "react";
+import CellEditor from "./CellEditor";
+import { titleProperty } from "../../utils/databaseValues";
+export default function TableView({
+  rows,
+  properties,
+  onCellChange,
+  onRowClick,
+  onNewRow,
+  readOnly = false,
+  config = {},
+  onConfigChange,
+  selected = [],
+  onSelectionChange,
+  onSort,
+}) {
+  const title = titleProperty(properties);
+  const cols = config.visibleProperties
+    ? properties.filter(
+        (p) => p.id === title?.id || config.visibleProperties.includes(p.id),
+      )
+    : [...properties];
+  const order = config.propertyOrder || properties.map((p) => p.id);
+  cols.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const resize = (event, p) => {
+    event.preventDefault();
+    const x = event.clientX,
+      w = config.widths?.[p.id] || 180;
+    let width = w;
+    const move = (e) => {
+      width = Math.max(110, w + e.clientX - x);
+      event.target.parentElement.style.width = `${width}px`;
+    };
+    const stop = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", stop);
+      onConfigChange?.({
+        ...config,
+        widths: { ...config.widths, [p.id]: width },
+      });
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", stop);
   };
-
-  const handleAddProp = async () => {
-    if (submittedRef.current) return; // already submitting/submitted this round
-    const name = newPropName.trim();
-    if (!name) { resetAddProp(); return; }
-
-    submittedRef.current = true;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await api.post(`/databases/${dbId}/properties`, { name, type: 'text', config: {} });
-      setProperties?.(prev => [...prev, res.data.data]);
-      resetAddProp();
-    } catch (e) {
-      setError(e.response?.data?.error || 'Could not add property');
-      submittedRef.current = false; // allow retry
-    } finally {
-      setSaving(false);
-    }
+  const calculate = (p, mode) => {
+    const raw = rows.map((r) => r.cells?.[p.id]);
+    const values = raw.filter((v) => v !== null && v !== undefined && v !== "");
+    const nums = values.map(Number).filter(Number.isFinite);
+    if (mode === "count") return rows.length;
+    if (mode === "filled") return values.length;
+    if (!nums.length) return "—";
+    if (mode === "sum") return nums.reduce((a, b) => a + b, 0);
+    if (mode === "average")
+      return (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2);
+    if (mode === "min") return Math.min(...nums);
+    if (mode === "max") return Math.max(...nums);
+    return "";
   };
-
-  const visibleProps = compact ? properties.slice(0, 5) : properties;
-
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm border-collapse">
+    <div className="db-table-wrap">
+      <table className="db-table">
         <thead>
-          <tr className="border-b border-gray-200 dark:border-gray-700">
-            {visibleProps.map(prop => (
-              <th key={prop.id} className="text-left px-3 py-2 font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap group">
-                <div className="flex items-center gap-1">
-                  <span>{prop.name}</span>
-                  {prop.type === 'select' && onEditOptions && (
-                    <button onClick={() => onEditOptions(prop)}
-                      className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-blue-400 transition-opacity">
-                      <Settings2 size={10} />
-                    </button>
-                  )}
-                </div>
-              </th>
-            ))}
-            {allowAddProperty && !compact && (
-              <th className="px-3 py-2 align-top">
-                {addingProp ? (
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-1">
-                      <input
-                        autoFocus
-                        value={newPropName}
-                        onChange={e => setNewPropName(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') { e.preventDefault(); handleAddProp(); }
-                          if (e.key === 'Escape') resetAddProp();
-                        }}
-                        placeholder="Property name"
-                        disabled={saving}
-                        className="text-xs border border-blue-400 rounded px-1.5 py-1 outline-none w-32 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 disabled:opacity-50"
-                      />
-                      <button onClick={handleAddProp} disabled={saving || !newPropName.trim()}
-                        title="Add property"
-                        className="p-1 rounded text-green-600 hover:bg-green-50 dark:hover:bg-green-900/30 disabled:opacity-30 disabled:cursor-not-allowed shrink-0">
-                        {saving ? (
-                          <div className="w-3 h-3 border-2 border-green-400 border-t-transparent rounded-full animate-spin" />
-                        ) : <Check size={13} />}
-                      </button>
-                      <button onClick={resetAddProp} disabled={saving} title="Cancel"
-                        className="p-1 rounded text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 shrink-0">
-                        <X size={13} />
-                      </button>
-                    </div>
-                    {error && (
-                      <span className="text-[10px] text-red-500 normal-case font-normal whitespace-nowrap">{error}</span>
-                    )}
-                  </div>
-                ) : (
-                  <button onClick={() => setAddingProp(true)} title="Add property"
-                    className="flex items-center gap-1 text-gray-400 hover:text-blue-500 transition-colors text-xs font-normal whitespace-nowrap">
-                    <Plus size={13} /> Add property
-                  </button>
-                )}
+          <tr>
+            {!readOnly && onSelectionChange && (
+              <th className="db-check-cell">
+                <input
+                  type="checkbox"
+                  aria-label="Select all editable loaded rows"
+                  checked={
+                    !!rows.length &&
+                    rows
+                      .filter((r) => r.access?.canEdit !== false)
+                      .every((r) => selected.includes(r.id))
+                  }
+                  onChange={(e) =>
+                    onSelectionChange(
+                      e.target.checked
+                        ? rows
+                            .filter((r) => r.access?.canEdit !== false)
+                            .map((r) => r.id)
+                        : [],
+                    )
+                  }
+                />
               </th>
             )}
+            {cols.map((p) => (
+              <th
+                key={p.id}
+                style={{
+                  width: config.widths?.[p.id] || 180,
+                  minWidth: config.widths?.[p.id] || 150,
+                  position: "relative",
+                }}
+                draggable={!!onConfigChange}
+                onDragStart={(e) =>
+                  e.dataTransfer.setData("text/property", p.id)
+                }
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  const source = e.dataTransfer.getData("text/property");
+                  if (!source || source === p.id) return;
+                  const next = order.filter((id) => id !== source);
+                  next.splice(next.indexOf(p.id), 0, source);
+                  onConfigChange?.({ ...config, propertyOrder: next });
+                }}
+              >
+                <button
+                  onClick={() => onSort?.(p.id)}
+                  title="Sort by this property"
+                >
+                  {p.name} {p.id === title?.id ? "↗" : ""}
+                </button>
+                {onConfigChange && (
+                  <span
+                    role="separator"
+                    aria-label={`Resize ${p.name}`}
+                    onPointerDown={(e) => resize(e, p)}
+                    style={{
+                      position: "absolute",
+                      right: 0,
+                      top: 0,
+                      height: "100%",
+                      width: 7,
+                      cursor: "col-resize",
+                    }}
+                  />
+                )}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {(compact ? rows.slice(0, 10) : rows).map(row => (
-            <tr key={row.id} className="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-900 group">
-              {visibleProps.map((prop, i) => (
-                <td key={prop.id} className="px-3 py-1.5" onClick={() => i === 0 && onRowClick(row.id)}>
-                  <CellEditor
-                    value={row.cells?.[prop.id] ?? ''}
-                    property={prop}
-                    onChange={(val) => onCellChange(row.id, prop.id, val)}
-                    isName={i === 0}
-                    onEditOptions={() => onEditOptions?.(prop)}
-                    compact={compact}
+          {rows.map((row) => (
+            <tr key={row.id}>
+              {!readOnly && onSelectionChange && (
+                <td className="db-check-cell">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${row.page_title || "row"}`}
+                    checked={selected.includes(row.id)}
+                    disabled={row.access?.canEdit === false}
+                    onChange={(e) =>
+                      onSelectionChange(
+                        e.target.checked
+                          ? [...selected, row.id]
+                          : selected.filter((id) => id !== row.id),
+                      )
+                    }
                   />
                 </td>
+              )}
+              {cols.map((p) => (
+                <td key={p.id}>
+                  <div className={p.id === title?.id ? "db-row-title" : ""}>
+                    {p.id === title?.id && (
+                      <button
+                        aria-label={`Open ${row.page_title || "Untitled"}`}
+                        className="db-button"
+                        onClick={() => onRowClick(row)}
+                      >
+                        ↗
+                      </button>
+                    )}
+                    <CellEditor
+                      property={p}
+                      value={
+                        row.cells?.[p.id] ??
+                        (p.id === title?.id ? row.page_title : null)
+                      }
+                      readOnly={readOnly || row.access?.canEdit === false}
+                      error={row.formula_errors?.[p.id]}
+                      onChange={(value) => onCellChange(row.id, p.id, value)}
+                    />
+                  </div>
+                </td>
               ))}
-              {!compact && <td />}
             </tr>
           ))}
-          {!compact && (
-            <tr>
-              <td colSpan={properties.length + 1} className="px-3 py-2">
-                <button onClick={onNewRow}
-                  className="text-xs text-gray-400 hover:text-blue-500 transition-colors flex items-center gap-1">
-                  <Plus size={12} /> New row
-                </button>
-              </td>
-            </tr>
-          )}
         </tbody>
+        <tfoot>
+          <tr>
+            {!readOnly && onSelectionChange && <td />}
+            {cols.map((p) => (
+              <td key={p.id}>
+                <select
+                  aria-label={`${p.name} summary`}
+                  value={config.summaries?.[p.id] || ""}
+                  onChange={(e) =>
+                    onConfigChange?.({
+                      ...config,
+                      summaries: {
+                        ...config.summaries,
+                        [p.id]: e.target.value,
+                      },
+                    })
+                  }
+                  disabled={!onConfigChange}
+                >
+                  <option value="">Calculate…</option>
+                  {[
+                    "count",
+                    "filled",
+                    ...(["number", "rollup", "formula"].includes(p.type)
+                      ? ["sum", "average", "min", "max"]
+                      : []),
+                  ].map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                {config.summaries?.[p.id] && (
+                  <div className="db-summary">
+                    {calculate(p, config.summaries[p.id])} · loaded rows
+                  </div>
+                )}
+              </td>
+            ))}
+          </tr>
+        </tfoot>
       </table>
-      {rows.length === 0 && (
-        <p className="text-xs text-gray-400 text-center py-4">No rows yet.</p>
-      )}
-      {compact && rows.length > 10 && (
-        <button onClick={() => onRowClick?.(null, true)}
-          className="w-full text-xs text-blue-500 hover:text-blue-600 py-2 border-t border-gray-50 dark:border-gray-800">
-          View all {rows.length} rows →
+      {!readOnly && onNewRow && (
+        <button className="db-button m-2" onClick={() => onNewRow({})}>
+          + New row
         </button>
       )}
     </div>
   );
-};
-
-export default TableView;
+}

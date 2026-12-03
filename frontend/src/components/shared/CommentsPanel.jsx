@@ -1,140 +1,198 @@
-import React, { useState, useEffect } from 'react';
-import { X, MessageSquare, Trash2, Send } from 'lucide-react';
-import api from '../../utils/api';
-import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../context/ToastContext';
-
-// Format relative time like "5m ago", "Today at 3:42 PM"
-const formatTime = (iso) => {
-  const date = new Date(iso);
-  const now = new Date();
-  const diffMin = Math.floor((now - date) / 60000);
-  const timeStr = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (diffMin < 1) return 'Just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (date.toDateString() === now.toDateString()) return `Today at ${timeStr}`;
-  return `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })} at ${timeStr}`;
-};
-
-const CommentsPanel = ({ pageId, onClose }) => {
+import React, { useEffect, useState } from "react";
+import api from "../../utils/api";
+import { useAuth } from "../../context/AuthContext";
+export default function CommentsPanel({ pageId, onClose }) {
   const { user } = useAuth();
-  const { showToast } = useToast();
-  const [comments, setComments] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [newComment, setNewComment] = useState('');
-  const [posting, setPosting] = useState(false);
-
+  const [comments, setComments] = useState([]),
+    [access, setAccess] = useState({}),
+    [text, setText] = useState(""),
+    [reply, setReply] = useState(null),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [showResolved, setShowResolved] = useState(false);
+  const load = async () => {
+    const [c, a] = await Promise.all([
+      api.get(`/pages/${pageId}/comments`),
+      api.get(`/pages/${pageId}/access`),
+    ]);
+    setComments(c.data.data);
+    setAccess(a.data.data);
+  };
   useEffect(() => {
-    if (!pageId) return;
-    setLoading(true);
-    api.get(`/pages/${pageId}/comments`)
-      .then(res => setComments(res.data.data || []))
-      .catch(() => showToast('Failed to load comments', 'error'))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    load().catch((e) => setError(e.response?.data?.error || e.message));
   }, [pageId]);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const content = newComment.trim();
-    if (!content || posting) return;
-
-    setPosting(true);
+  const run = async (fn) => {
+    setBusy(true);
+    setError("");
     try {
-      const res = await api.post(`/pages/${pageId}/comments`, { content });
-      setComments(prev => [...prev, res.data.data]);
-      setNewComment('');
+      await fn();
+      await load();
     } catch (e) {
-      showToast(e.response?.data?.error || 'Failed to add comment', 'error');
+      setError(e.response?.data?.error || e.message);
     } finally {
-      setPosting(false);
+      setBusy(false);
     }
   };
-
-  const handleDelete = async (commentId) => {
-    const prev = comments;
-    setComments(c => c.filter(x => x.id !== commentId)); // optimistic
-    try {
-      await api.delete(`/pages/${pageId}/comments/${commentId}`);
-    } catch (e) {
-      setComments(prev); // revert on failure
-      showToast(e.response?.data?.error || 'Failed to delete comment', 'error');
-    }
-  };
-
+  const patch = (id, body) =>
+    run(() => api.patch(`/pages/${pageId}/comments/${id}`, body));
+  const render = (c, depth = 0) => (
+    <article
+      key={c.id}
+      className="border-l pl-3 py-2"
+      style={{ marginLeft: Math.min(depth, 3) * 12 }}
+    >
+      <p className="text-xs text-gray-500">
+        {c.username} · {new Date(c.created_at).toLocaleString()}
+        {c.resolved_at ? " · Resolved" : ""}
+      </p>
+      <p className="whitespace-pre-wrap break-words text-sm my-2">
+        {c.content}
+      </p>
+      {c.block_id && (
+        <a
+          className="text-xs text-blue-600"
+          href={`#block-${c.block_id}`}
+          onClick={onClose}
+        >
+          Go to block
+        </a>
+      )}
+      <div className="flex flex-wrap gap-3 text-xs text-gray-500">
+        {Object.entries(c.reactions || {})
+          .filter(([, ids]) => ids.length)
+          .map(([emoji, ids]) => (
+            <button
+              key={emoji}
+              disabled={!access.canComment || busy}
+              onClick={() => patch(c.id, { reaction: emoji })}
+            >
+              {emoji} {ids.length}
+            </button>
+          ))}
+        {access.canComment && (
+          <>
+            <button disabled={busy} onClick={() => setReply(c)}>
+              Reply
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => patch(c.id, { resolved: !c.resolved_at })}
+            >
+              {c.resolved_at ? "Reopen" : "Resolve"}
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => patch(c.id, { reaction: "👍" })}
+            >
+              👍
+            </button>
+            {c.user_id === user?.id && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  const value = prompt("Edit comment", c.content);
+                  if (value?.trim()) patch(c.id, { content: value });
+                }}
+              >
+                Edit
+              </button>
+            )}
+            {(c.user_id === user?.id || access.canManage) && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run(() => api.delete(`/pages/${pageId}/comments/${c.id}`))
+                }
+              >
+                Delete
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {comments
+        .filter((x) => x.parent_id === c.id)
+        .map((x) => render(x, depth + 1))}
+    </article>
+  );
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-white dark:bg-gray-900 rounded-xl shadow-2xl w-[400px] max-w-full mx-4 h-[520px] flex flex-col overflow-hidden"
-        onClick={e => e.stopPropagation()}>
-
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800 shrink-0">
-          <div className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-            <MessageSquare size={15} />
-            <span className="font-medium text-sm">Comments</span>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
-            <X size={15} />
-          </button>
+    <div
+      className="fixed inset-0 z-50 bg-black/30 flex justify-end"
+      onClick={onClose}
+    >
+      <section
+        aria-label="Comments"
+        className="bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 w-full max-w-lg flex flex-col p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex justify-between mb-4">
+          <h2 className="font-semibold">Comments</h2>
+          <button onClick={onClose}>Close</button>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-4 py-3">
-          {loading ? (
-            <div className="flex items-center justify-center py-10">
-              <div className="h-4 w-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : comments.length === 0 ? (
-            <div className="text-center py-10">
-              <MessageSquare size={22} className="mx-auto text-gray-200 dark:text-gray-700 mb-2" />
-              <p className="text-sm text-gray-400">No comments yet</p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {comments.map(comment => (
-                <div key={comment.id} className="flex items-start gap-2 group">
-                  <div className="shrink-0 h-7 w-7 flex items-center justify-center rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-500 text-xs font-medium">
-                    {comment.username ? comment.username[0].toUpperCase() : '?'}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-medium text-gray-700 dark:text-gray-300">{comment.username || 'Unknown'}</span>
-                      <span className="text-[11px] text-gray-400">{formatTime(comment.created_at)}</span>
-                    </div>
-                    <p className="text-sm text-gray-700 dark:text-gray-300 mt-0.5 break-words whitespace-pre-wrap">{comment.content}</p>
-                  </div>
-                  {comment.user_id === user?.id && (
-                    <button onClick={() => handleDelete(comment.id)} title="Delete comment"
-                      className="opacity-0 group-hover:opacity-100 shrink-0 text-gray-300 hover:text-red-400 transition-opacity">
-                      <Trash2 size={12} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
+        {error && (
+          <p role="alert" className="text-red-600">
+            {error}
+          </p>
+        )}
+        <label className="text-sm">
+          <input
+            type="checkbox"
+            checked={showResolved}
+            onChange={(e) => setShowResolved(e.target.checked)}
+          />{" "}
+          Show resolved threads
+        </label>
+        <div className="flex-1 overflow-auto my-4">
+          {comments
+            .filter((c) => !c.parent_id && (showResolved || !c.resolved_at))
+            .map((c) => render(c))}
+          {!comments.length && (
+            <p className="text-gray-500">No comments yet.</p>
           )}
         </div>
-
-        <form onSubmit={handleSubmit} className="px-4 py-3 border-t border-gray-100 dark:border-gray-800 shrink-0">
-          <div className="flex items-end gap-2">
+        {access.canComment ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                await api.post(`/pages/${pageId}/comments`, {
+                  content: text,
+                  parent_id: reply?.id || null,
+                  block_id: reply?.block_id || null,
+                });
+                setText("");
+                setReply(null);
+              });
+            }}
+          >
+            {reply && (
+              <p className="text-xs mb-2">
+                Replying to {reply.username}{" "}
+                <button type="button" onClick={() => setReply(null)}>
+                  Cancel
+                </button>
+              </p>
+            )}
             <textarea
-              value={newComment}
-              onChange={e => setNewComment(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(e); }
-              }}
-              placeholder="Add a comment..."
-              rows={1}
-              disabled={posting}
-              className="flex-1 resize-none text-sm bg-gray-50 dark:bg-gray-800 rounded-lg px-3 py-2 outline-none border border-transparent focus:border-blue-300 text-gray-700 dark:text-gray-300 placeholder-gray-400 disabled:opacity-50"
+              aria-label="Comment"
+              required
+              maxLength={5000}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Write a comment"
+              className="border rounded p-2 w-full bg-transparent"
             />
-            <button type="submit" disabled={!newComment.trim() || posting}
-              className="shrink-0 p-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-              <Send size={14} />
+            <button
+              disabled={busy || !text.trim()}
+              className="mt-2 bg-blue-600 text-white rounded px-4 py-2"
+            >
+              Post comment
             </button>
-          </div>
-        </form>
-      </div>
+          </form>
+        ) : (
+          <p className="text-sm text-gray-500">You have read-only access.</p>
+        )}
+      </section>
     </div>
   );
-};
-
-export default CommentsPanel;
+}

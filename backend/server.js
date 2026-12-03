@@ -1,106 +1,178 @@
-require('dotenv').config();
-const express = require('express');
-const cors = require('cors');
-const path = require('path');
-const fs = require('fs');
-
-const { restoreBackup, scheduleBackup } = require('./backup');
-
-const app = express();
-const PORT = process.env.PORT || 3001;
-
-async function startServer() {
-  // IMPORTANT: restore any existing backup from GitHub BEFORE anything opens
-  // the SQLite file — several route files open their own DB connection as
-  // soon as they're required, so this has to happen first.
-  await restoreBackup();
-
-  fs.mkdirSync(path.join(__dirname, 'data', 'images'), { recursive: true });
-
-  const Database = require('better-sqlite3');
-  const { runSchema } = require('./db/schema');
-  const { runSeed } = require('./db/seed');
-
-  // Connect to SQLite database
-  const db = new Database(path.join(__dirname, 'data', 'notion.db'));
-
-  // Apply WAL pragmas
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('synchronous = NORMAL');
-
-  // Run schema migration
-  runSchema(db);
-
-  // Run user seed
-  runSeed(db);
-
-  // Middleware
-  app.use(cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (mobile apps, curl, etc.)
-      // and any localhost or local network origin
-      if (!origin || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.match(/^http:\/\/192\.168\.|^http:\/\/10\.|^http:\/\/172\./)) {
-        callback(null, true);
-      } else {
-        callback(null, true); // Allow all for self-hosted local use
-      }
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
+const express = require("express");
+const cors = require("cors");
+const fs = require("fs");
+const { EventEmitter } = require("events");
+const { getDb, dataDir } = require("./db/connection");
+const { authenticateToken, readToken } = require("./middleware/auth");
+const { getAccess } = require("./middleware/access");
+const changes = new EventEmitter();
+changes.setMaxListeners(100);
+function createApp() {
+  const db = getDb();
+  const app = express();
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "same-origin");
+    if (req.path.startsWith("/api/"))
+      res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  const allowed = (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .filter(Boolean);
+  app.use(
+    cors({
+      origin: (origin, cb) =>
+        cb(
+          null,
+          !origin ||
+            allowed.includes(origin) ||
+            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin),
+        ),
+      credentials: true,
+    }),
+  );
+  app.use((req, res, next) => {
+    if (
+      !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+      req.headers.origin &&
+      !allowed.includes(req.headers.origin)
+    ) {
+      let valid = false;
+      try {
+        valid = new URL(req.headers.origin).host === req.get("host");
+      } catch {}
+      if (!valid && !/^Bearer /.test(req.headers.authorization || ""))
+        return res.status(403).json({ error: "Request origin is not allowed" });
+    }
+    next();
+  });
+  app.use(express.json({ limit: "10mb" }));
+  app.use(express.urlencoded({ extended: false, limit: "1mb" }));
+  app.use((req, res, next) => {
+    const requestPath = req.path;
+    res.on("finish", () => {
+      if (
+        !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+        res.statusCode < 400 &&
+        !requestPath.startsWith("/api/auth") &&
+        !requestPath.startsWith("/api/ai") &&
+        requestPath !== "/api/sidebar/visit" &&
+        !/^\/api\/databases\/[^/]+\/query$/.test(requestPath)
+      )
+        changes.emit("refresh");
+    });
+    next();
+  });
+  app.get("/api/events", authenticateToken, (req, res) => {
+    res.set({
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    res.flushHeaders();
+    const refresh = () => res.write('data: {"type":"refresh"}\n\n');
+    const heartbeat = setInterval(() => res.write(": keepalive\n\n"), 25000);
+    changes.on("refresh", refresh);
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      changes.off("refresh", refresh);
+    });
+  });
+  app.get(
+    "/api/images/:filename",
+    (req, res, next) =>
+      readToken(req) ? authenticateToken(req, res, next) : next(),
+    (req, res) => {
+      const filename = req.params.filename;
+      if (!/^[a-z0-9-]+\.[a-z0-9]{1,8}$/i.test(filename))
+        return res.status(404).end();
+      const asset = db
+        .prepare("SELECT * FROM assets WHERE filename=?")
+        .get(filename);
+      const usage = db
+        .prepare(
+          "SELECT id FROM pages WHERE cover_url LIKE ? UNION SELECT page_id AS id FROM blocks WHERE content LIKE ? UNION SELECT page_id AS id FROM db_rows WHERE cells LIKE ?",
+        )
+        .all("%" + filename + "%", "%" + filename + "%", "%" + filename + "%");
+      const permitted =
+        asset?.owner_id === req.user?.id ||
+        (asset?.page_id &&
+          getAccess(db, req.user?.id, asset.page_id).canRead) ||
+        usage.some((p) => getAccess(db, req.user?.id, p.id).canRead);
+      if (!permitted) return res.status(404).end();
+      const file = path.join(dataDir, "images", filename);
+      if (!fs.existsSync(file)) return res.status(404).end();
+      const mime =
+        asset?.mime ||
+        {
+          ".jpg": "image/jpeg",
+          ".png": "image/png",
+          ".gif": "image/gif",
+          ".webp": "image/webp",
+        }[path.extname(filename)] ||
+        "application/octet-stream";
+      res.type(mime);
+      if (!/^(image|audio|video)\//.test(mime) && mime !== "application/pdf")
+        res.attachment(asset?.name || filename);
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.sendFile(file);
     },
-    credentials: true
-  }));
-  app.use(express.json({ limit: '100mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '100mb' }));
-
-  // Serve uploaded images statically
-  app.use('/api/images', express.static(path.join(__dirname, 'data', 'images')));
-
-  // Import routes (these open their own DB connections on require, so they
-  // must come after restoreBackup() has finished)
-  const authRoutes = require('./routes/auth');
-  const pagesRoutes = require('./routes/pages');
-  const blocksRoutes = require('./routes/blocks');
-  const databasesRoutes = require('./routes/databases');
-  const permissionsRoutes = require('./routes/permissions');
-  const commentsRoutes = require('./routes/comments');
-  const aiRoutes = require('./routes/ai');
-  const publicRoutes = require('./routes/public');
-  const importRoutes = require('./routes/import');
-  const uploadRoutes = require('./routes/upload');
-  const { router: versionsRoutes } = require('./routes/versions');
-  const sidebarRoutes = require('./routes/sidebar');
-  const searchRoutes = require('./routes/search');
-
-  // Mount routes under /api
-  app.use('/api/auth', authRoutes);
-  app.use('/api/pages', pagesRoutes);
-  app.use('/api/pages', blocksRoutes);
-  app.use('/api/pages', commentsRoutes);
-  app.use('/api/databases', databasesRoutes);
-  app.use('/api/permissions', permissionsRoutes);
-  app.use('/api/ai', aiRoutes);
-  app.use('/api/public', publicRoutes);
-  app.use('/api/import', importRoutes);
-  app.use('/api/upload', uploadRoutes);
-  app.use('/api/versions', versionsRoutes);
-  app.use('/api/sidebar', sidebarRoutes);
-  app.use('/api/search', searchRoutes);
-
-  // Health check endpoint
-  app.get('/health', (req, res) => {
-    res.json({ status: 'ok' });
+  );
+  app.use("/api/auth", require("./routes/auth"));
+  app.use("/api/pages", require("./routes/pages"));
+  app.use("/api/pages", require("./routes/blocks"));
+  app.use("/api/pages", require("./routes/comments"));
+  app.use("/api/databases", require("./routes/databases"));
+  app.use("/api/permissions", require("./routes/permissions"));
+  app.use("/api/ai", require("./routes/ai"));
+  app.use("/api/public", require("./routes/public"));
+  app.use("/api/import", require("./routes/import"));
+  app.use("/api/upload", require("./routes/upload"));
+  app.use("/api/versions", require("./routes/versions").router);
+  app.use("/api/sidebar", require("./routes/sidebar"));
+  app.use("/api/search", require("./routes/search"));
+  app.use("/api/calendar", require("./routes/calendar"));
+  app.use("/api/export", require("./routes/export"));
+  app.get("/health", (req, res) => res.json({ status: "ok" }));
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = err.status || 400;
+    if (status >= 500) console.error("Request failed:", err.message);
+    res
+      .status(status)
+      .json({
+        error:
+          status >= 500 && !err.status
+            ? "Request failed"
+            : err.message || "Invalid request",
+      });
   });
-
-  // Start server
-  app.listen(PORT, () => {
-    console.log(`Backend server running on port ${PORT}`);
-    // Kick off periodic backups now that we're serving traffic
-    scheduleBackup();
-  });
+  return app;
 }
-
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
-
-module.exports = app;
+async function startServer() {
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)
+    throw new Error(
+      "Set JWT_SECRET to a random secret of at least 32 characters",
+    );
+  const backup = require("./backup");
+  if (process.env.GITHUB_BACKUP_ENABLED === "true")
+    await backup.restoreBackup();
+  const db = getDb();
+  require("./db/seed").runSeed(db);
+  const app = createApp();
+  const server = app.listen(Number(process.env.PORT) || 3001, () =>
+    console.log("Personal workspace backend is ready"),
+  );
+  if (process.env.GITHUB_BACKUP_ENABLED === "true") backup.scheduleBackup();
+  return server;
+}
+if (require.main === module)
+  startServer().catch((e) => {
+    console.error(e.message);
+    process.exitCode = 1;
+  });
+module.exports = { createApp, startServer };

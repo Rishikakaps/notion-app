@@ -1,45 +1,109 @@
-import React from 'react';
-import { Plus } from 'lucide-react';
-
-// Shared board view — used by the full DatabaseView page and InlineDatabaseBlock alike.
-const BoardView = ({ rows, properties, onRowClick, onNewRow, compact = false }) => {
-  const selectProp = properties.find(p => p.type === 'select');
-  if (!selectProp) return <div className="text-gray-400 text-sm p-4">Add a Select property to use Board view.</div>;
-  const opts = ['', ...(selectProp.config?.options || [])];
-  const nameProp = properties[0];
-
+import React from "react";
+import { groupRows, prettyValue, rowTitle } from "../../utils/databaseValues";
+export default function BoardView({
+  rows,
+  properties,
+  onRowClick,
+  onNewRow,
+  onCellChange,
+  readOnly = false,
+  config = {},
+}) {
+  const group =
+    properties.find((p) => p.id === config.groupBy) ||
+    properties.find((p) => ["status", "select"].includes(p.type));
+  if (!group)
+    return (
+      <p className="db-empty">Choose a grouping property in View settings.</p>
+    );
+  const groups = groupRows(rows, group);
+  const visible = properties.filter(
+    (p) => config.visibleProperties?.includes(p.id) && p.id !== group.id,
+  );
+  const drop = async (e, destination) => {
+    e.preventDefault();
+    if (readOnly) return;
+    let data;
+    try {
+      data = JSON.parse(e.dataTransfer.getData("text/record"));
+    } catch {
+      return;
+    }
+    const row = rows.find((r) => r.id === data.id);
+    if (!row) return;
+    const current = row.cells?.[group.id];
+    const value =
+      group.type === "multi_select"
+        ? [
+            ...new Set([
+              ...(Array.isArray(current) ? current : []).filter(
+                (v) => v !== data.from,
+              ),
+              ...(destination ? [destination] : []),
+            ]),
+          ]
+        : group.type === "checkbox"
+          ? destination === "true"
+          : destination || null;
+    await onCellChange(row.id, group.id, value);
+  };
   return (
-    <div className={`flex gap-4 overflow-x-auto ${compact ? 'pb-2' : 'pb-4'}`}>
-      {opts.map(opt => {
-        const colRows = rows.filter(r => (r.cells?.[selectProp.id] || '') === opt);
-        return (
-          <div key={opt || '__none__'} className={`shrink-0 bg-gray-50 dark:bg-gray-900 rounded-lg p-3 ${compact ? 'min-w-[160px]' : 'min-w-[220px]'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                {opt || 'No status'}
-              </span>
-              <span className="text-xs text-gray-400">{colRows.length}</span>
-            </div>
-            {(compact ? colRows.slice(0, 4) : colRows).map(row => (
-              <div key={row.id} onClick={() => onRowClick(row.id)}
-                className="bg-white dark:bg-gray-800 rounded p-2.5 mb-2 shadow-sm cursor-pointer hover:shadow-md transition-shadow text-sm text-gray-800 dark:text-gray-200">
-                {row.cells?.[nameProp?.id] || 'Untitled'}
-              </div>
-            ))}
-            {compact && colRows.length > 4 && (
-              <p className="text-[10px] text-gray-400 px-1">+ {colRows.length - 4} more</p>
-            )}
-            {!compact && onNewRow && (
-              <button onClick={onNewRow}
-                className="w-full text-xs text-gray-400 hover:text-blue-500 py-1 flex items-center gap-1 justify-center transition-colors">
-                <Plus size={11} /> Add
+    <div className="db-board">
+      {groups.map((g) => (
+        <section
+          key={g.value}
+          className="db-board-column"
+          onDragOver={(e) => {
+            if (!readOnly) e.preventDefault();
+          }}
+          onDrop={(e) => drop(e, g.value)}
+        >
+          <header>
+            <span>{g.label}</span>
+            <span>{g.rows.length}</span>
+          </header>
+          {g.rows.map((row) => (
+            <article
+              key={row.id}
+              className="db-card"
+              draggable={!readOnly && row.access?.canEdit !== false}
+              onDragStart={(e) =>
+                e.dataTransfer.setData(
+                  "text/record",
+                  JSON.stringify({ id: row.id, from: g.value }),
+                )
+              }
+            >
+              <button className="db-card-title" onClick={() => onRowClick(row)}>
+                {rowTitle(row, properties)}
               </button>
-            )}
-          </div>
-        );
-      })}
+              {visible.slice(0, 4).map((p) => (
+                <div key={p.id} className="db-muted">
+                  <span>{p.name}: </span>
+                  {prettyValue(row.cells?.[p.id], p)}
+                </div>
+              ))}
+            </article>
+          ))}
+          {!readOnly && onNewRow && (
+            <button
+              className="db-button w-full"
+              onClick={() =>
+                onNewRow({
+                  [group.id]:
+                    group.type === "multi_select"
+                      ? [g.value].filter(Boolean)
+                      : group.type === "checkbox"
+                        ? g.value === "true"
+                        : g.value || null,
+                })
+              }
+            >
+              + New in {g.label}
+            </button>
+          )}
+        </section>
+      ))}
     </div>
   );
-};
-
-export default BoardView;
+}

@@ -3,11 +3,11 @@ services:
   backend:
     build: ./backend
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     volumes:
       - sqlite_data:/app/data
     env_file:
-      - .env
+      - .env.local
     restart: unless-stopped
 
   frontend:
@@ -16,8 +16,6 @@ services:
       - "3000:3000"
     depends_on:
       - backend
-    environment:
-      - VITE_API_URL=http://localhost:3001
     restart: unless-stopped
 
 volumes:

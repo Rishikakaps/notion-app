@@ -1,89 +1,83 @@
-const express = require('express');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const { v4: uuidv4 } = require('uuid');
-const Database = require('better-sqlite3');
-const path = require('path');
-
-const router = express.Router();
-
-// Connect to database
-const db = new Database(path.join(__dirname, '..', 'data', 'notion.db'));
-
-// Helper function to generate deterministic UUID
-function generateDeterministicUsername(username) {
-  let hash = 0;
-  for (let i = 0; i < username.length; i++) {
-    hash = username.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const hex = Math.abs(hash).toString(16).padStart(32, '0').substring(0, 32);
-  return `${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}`;
-}
-
-// POST /api/auth/login
-router.post('/login', (req, res) => {
+const express = require("express");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const { getDb } = require("../db/connection");
+const { authenticateToken } = require("../middleware/auth");
+const router = express.Router(),
+  db = getDb();
+const attempts = new Map();
+const cookieOptions = {
+  httpOnly: true,
+  sameSite: "lax",
+  secure: process.env.COOKIE_SECURE === "true",
+  path: "/",
+};
+router.post("/login", (req, res) => {
+  const key = req.ip;
+  const now = Date.now();
+  for (const [k, v] of attempts) if (v.until < now) attempts.delete(k);
+  const prior = attempts.get(key);
+  if (prior && prior.count >= 20)
+    return res
+      .status(429)
+      .json({ error: "Too many login attempts. Try again in 15 minutes." });
   const { username, password } = req.body;
-
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Username and password are required' });
-  }
-
-  // Find user by username
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-
-  if (!user) {
-    return res.status(401).json({ error: 'Invalid credentials' });
-  }
-
-  // Compare password
-  const passwordValid = bcrypt.compareSync(password, user.password_hash);
-  if (!passwordValid) {
-    return res.status(401).json({ error: 'Invalid credentials' });
-  }
-
-  // Generate JWT token
-  const token = jwt.sign(
-    { id: user.id, username: user.username },
-    process.env.JWT_SECRET,
-    { expiresIn: '7d' }
-  );
-
-  // Return token and user data
-  res.json({
-    data: {
-      token,
-      user: {
-        id: user.id,
-        username: user.username
-      }
-    }
-  });
-});
-
-// GET /api/auth/me
-router.get('/me', (req, res) => {
-  // This route should be protected by auth middleware
-  // but we'll handle it here for simplicity in this example
-  // In a real implementation, we'd use the auth middleware
-
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
-  jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
-    if (err) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
-    res.json({
-      data: {
-        id: user.id,
-        username: user.username
-      }
+  if (
+    typeof username !== "string" ||
+    typeof password !== "string" ||
+    password.length > 1024
+  )
+    return res.status(400).json({ error: "Username and password required" });
+  const user = db.prepare("SELECT * FROM users WHERE username=?").get(username);
+  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    attempts.set(key, {
+      count: (prior?.count || 0) + 1,
+      until: prior?.until || now + 900000,
     });
+    return res.status(401).json({ error: "Invalid credentials" });
+  }
+  attempts.delete(key);
+  const token = jwt.sign(
+    { id: user.id, username: user.username, version: user.auth_version },
+    process.env.JWT_SECRET,
+    { expiresIn: "7d" },
+  );
+  res.cookie("notion_session", token, {
+    ...cookieOptions,
+    maxAge: 7 * 86400000,
   });
+  res.json({ data: { token, user: { id: user.id, username: user.username } } });
 });
-
+router.get("/me", authenticateToken, (req, res) =>
+  res.json({ data: req.user }),
+);
+router.get("/users", authenticateToken, (req, res) =>
+  res.json({
+    data: db.prepare("SELECT id,username FROM users ORDER BY username").all(),
+  }),
+);
+router.post("/logout", (req, res) => {
+  res.clearCookie("notion_session", cookieOptions);
+  res.status(204).send();
+});
+router.post("/password", authenticateToken, (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+  const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.user.id);
+  if (
+    typeof currentPassword !== "string" ||
+    typeof newPassword !== "string" ||
+    newPassword.length < 12 ||
+    newPassword.length > 256
+  )
+    return res
+      .status(400)
+      .json({ error: "Use a password of 12–256 characters" });
+  if (!bcrypt.compareSync(currentPassword, user.password_hash))
+    return res.status(403).json({ error: "Current password is incorrect" });
+  db.prepare(
+    "UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=?",
+  ).run(bcrypt.hashSync(newPassword, 12), user.id);
+  res.clearCookie("notion_session", cookieOptions);
+  res.json({ data: "Password changed. Sign in again." });
+});
 module.exports = router;

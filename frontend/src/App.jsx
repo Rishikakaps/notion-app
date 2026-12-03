@@ -1,14 +1,22 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { PageProvider } from './context/PageContext';
-import { SidebarOrgProvider } from './context/SidebarOrgContext';
-import { ToastProvider } from './context/ToastContext';
-import LoginPage from './pages/LoginPage';
-import HomePage from './pages/HomePage';
-import PageView from './pages/PageView';
-import DatabaseView from './pages/DatabaseView';
-import PublicPageView from './pages/PublicPageView';
+import React from "react";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  Outlet,
+} from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { PageProvider } from "./context/PageContext";
+import { SidebarOrgProvider } from "./context/SidebarOrgContext";
+import { ToastProvider } from "./context/ToastContext";
+import LoginPage from "./pages/LoginPage";
+import HomePage from "./pages/HomePage";
+import PageView from "./pages/PageView";
+import DatabaseView from "./pages/DatabaseView";
+import PublicPageView from "./pages/PublicPageView";
+import SettingsPage from "./pages/SettingsPage";
+import GoogleCalendarPage from "./pages/GoogleCalendarPage";
 
 const ProtectedLayout = () => {
   const { user } = useAuth();
@@ -33,6 +41,8 @@ const App = () => {
             <Route element={<ProtectedLayout />}>
               <Route path="/" element={<Navigate to="/home" replace />} />
               <Route path="/home" element={<HomePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/calendar" element={<GoogleCalendarPage />} />
               <Route path="/pages/:id" element={<PageView />} />
               <Route path="/databases/:id" element={<DatabaseView />} />
             </Route>
