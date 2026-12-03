@@ -1,109 +1,145 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { FileText, ChevronRight, Pencil, Check } from 'lucide-react';
-import api from '../../utils/api';
-import { usePages } from '../../context/PageContext';
+import React, { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { usePages } from "../../context/PageContext";
+import { useDocument } from "./DocumentContext";
+import api from "../../utils/api";
 
-const SubPageBlock = ({ block, canEdit, pageId, onUpdate }) => {
-  const navigate = useNavigate();
-  const { updatePage, pages } = usePages();
-  const inputRef = useRef(null);
-
-  const subPageId = block.content?.subPageId;
-  const storedTitle = block.content?.title || '';
-
-  const [editing, setEditing] = useState(!subPageId); // open input if no page yet
-  const [title, setTitle] = useState(storedTitle);
-
-  // Sync title if block content changes externally
+function PageLinkBlock({
+  block,
+  onUpdate,
+  canEdit,
+  pageId,
+  publicContext,
+  onCreated,
+}) {
+  const targetId = block.content?.subPageId;
+  const [target, setTarget] = useState(null);
+  const [title, setTitle] = useState("");
+  const [editing, setEditing] = useState(!targetId);
+  const [error, setError] = useState("");
+  const busy = useRef(false);
   useEffect(() => {
-    setTitle(block.content?.title || '');
-  }, [block.content?.title]);
-
-  useEffect(() => {
-    if (editing) inputRef.current?.focus();
-  }, [editing]);
-
-  const handleCreate = async () => {
-    const trimmed = title.trim();
-    if (!trimmed) return;
+    let active = true;
+    setTarget(null);
+    if (!targetId) return;
+    const request = publicContext
+      ? fetch(
+          `${import.meta.env.VITE_API_URL || ""}/api/public/pages/${encodeURIComponent(targetId)}`,
+        ).then(async (r) => {
+          if (!r.ok) throw new Error();
+          return r.json();
+        })
+      : api.get(`/pages/${encodeURIComponent(targetId)}`).then((r) => r.data);
+    request
+      .then((r) => {
+        if (active) {
+          setTarget(r.data);
+          setTitle(r.data.title);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [targetId, publicContext]);
+  const save = async () => {
+    if (!canEdit || !title.trim() || busy.current) return;
+    busy.current = true;
+    setError("");
     try {
-      const res = await api.post('/pages', {
-        title: trimmed,
-        type: 'page',
-        parent_id: pageId,
-      });
-      const newPage = res.data.data;
-      updatePage(newPage.id, { title: newPage.title });
-      onUpdate({ subPageId: newPage.id, title: newPage.title });
+      const response = targetId
+        ? await api.patch(`/pages/${targetId}`, { title: title.trim() })
+        : await api.post("/pages", {
+            title: title.trim(),
+            type: "page",
+            parent_id: pageId,
+          });
+      const page = response.data.data;
+      setTarget(page);
+      await onUpdate({ subPageId: page.id });
       setEditing(false);
-    } catch (e) { console.error(e); }
-  };
-
-  const handleRename = async () => {
-    const trimmed = title.trim();
-    if (!trimmed || !subPageId) { setEditing(false); return; }
-    try {
-      await api.patch(`/pages/${subPageId}`, { title: trimmed });
-      updatePage(subPageId, { title: trimmed });
-      onUpdate({ subPageId, title: trimmed });
-    } catch (e) { console.error(e); }
-    setEditing(false);
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter') subPageId ? handleRename() : handleCreate();
-    if (e.key === 'Escape') {
-      setEditing(false);
-      if (!subPageId) setTitle(''); // clear if nothing was created
+      await onCreated?.();
+    } catch (e) {
+      setError(e.response?.data?.error || "Could not save page");
+    } finally {
+      busy.current = false;
     }
   };
-
-  if (editing && canEdit) {
-    return (
-      <div className="flex items-center gap-2 py-1 px-2 rounded border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-blue-900/20">
-        <FileText size={14} className="text-blue-400 shrink-0" />
-        <input
-          ref={inputRef}
-          value={title}
-          onChange={e => setTitle(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onBlur={() => subPageId ? handleRename() : handleCreate()}
-          placeholder="Page title..."
-          className="flex-1 bg-transparent outline-none text-sm text-gray-700 dark:text-gray-300 placeholder-gray-400"
-        />
-        <button
-          onMouseDown={e => { e.preventDefault(); subPageId ? handleRename() : handleCreate(); }}
-          className="shrink-0 text-blue-500 hover:text-blue-700"
-        >
-          <Check size={13} />
-        </button>
-      </div>
-    );
-  }
-
+  if (!targetId && !canEdit) return null;
   return (
-    <div className="flex items-center gap-1 group py-0.5">
-      <button
-        onClick={() => subPageId && navigate(`/pages/${subPageId}`)}
-        className="flex-1 flex items-center gap-2 py-1.5 px-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-left"
-      >
-        <FileText size={14} className="text-gray-400 shrink-0" />
-        <span className="flex-1 text-sm font-medium text-gray-700 dark:text-gray-300">
-          {title || 'Untitled'}
-        </span>
-        <ChevronRight size={12} className="text-gray-300 group-hover:text-gray-500 shrink-0" />
-      </button>
-      {canEdit && (
-        <button
-          onClick={() => setEditing(true)}
-          className="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-opacity"
-        >
-          <Pencil size={11} />
-        </button>
+    <div className="my-1 rounded border border-gray-100 p-2 dark:border-gray-800">
+      {editing && canEdit ? (
+        <div className="flex gap-2">
+          <input
+            autoFocus
+            aria-label="Subpage title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                save();
+              }
+              if (e.key === "Escape") setEditing(false);
+            }}
+            placeholder="Page title…"
+            className="min-w-0 flex-1 bg-transparent text-sm"
+          />
+          <button
+            type="button"
+            onClick={save}
+            className="text-sm text-blue-600"
+          >
+            Save page
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          {target ? (
+            <Link
+              className="flex-1 text-sm font-medium hover:underline"
+              to={
+                publicContext
+                  ? `/public/${target.id}`
+                  : target.type === "database"
+                    ? `/databases/${target.id}`
+                    : `/pages/${target.id}`
+              }
+            >
+              {target.icon || "📄"} {target.title}
+            </Link>
+          ) : (
+            <span className="text-sm text-gray-400">Unavailable page</span>
+          )}
+          {canEdit && (!targetId || target?.access?.canEdit) && (
+            <button
+              type="button"
+              className="text-xs text-gray-400"
+              onClick={() => setEditing(true)}
+            >
+              {targetId ? "Rename" : "Create page"}
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
       )}
     </div>
   );
-};
-
-export default SubPageBlock;
+}
+function PrivatePageLink(props) {
+  const { refetch } = usePages();
+  return <PageLinkBlock {...props} onCreated={refetch} />;
+}
+export default function SubPageBlock(props) {
+  const context = useDocument();
+  const publicContext = props.publicContext ?? context.publicContext;
+  return publicContext ? (
+    <PageLinkBlock {...props} publicContext canEdit={false} />
+  ) : (
+    <PrivatePageLink {...props} publicContext={false} />
+  );
+}

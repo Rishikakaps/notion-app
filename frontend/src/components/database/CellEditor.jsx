@@ -1,48 +1,393 @@
-import React, { useState, useEffect } from 'react';
-import { toCheckboxBool } from '../../utils/checkboxValue';
-import { RelationCell, RollupCell } from './RelationCell';
+import React, { useEffect, useRef, useState } from "react";
+import api from "../../utils/api";
+import { RelationCell } from "./RelationCell";
+import {
+  COMPUTED_TYPES,
+  apiError,
+  optionsFor,
+  prettyValue,
+  safeLink,
+} from "../../utils/databaseValues";
 
-// Shared cell editor used by Table view (full and inline), reused across DatabaseView and InlineDatabaseBlock.
-const CellEditor = ({ value, property, onChange, isName, onEditOptions, compact = false }) => {
-  const [editing, setEditing] = useState(false);
-  const [local, setLocal] = useState(value);
-  useEffect(() => { setLocal(value); }, [value]);
-  const commit = () => { setEditing(false); if (local !== value) onChange(local); };
-
-  if (property.type === 'relation') {
-    return <RelationCell value={value} property={property} onChange={onChange} compact={compact} />;
-  }
-  if (property.type === 'rollup') {
-    // Rollups are computed server-side on every read — never directly editable.
-    return <RollupCell value={value} property={property} />;
-  }
-
-  if (property.type === 'checkbox') {
-    return <input type="checkbox" checked={toCheckboxBool(value)} onChange={e => onChange(e.target.checked)}
-      className="rounded border-gray-300 text-blue-500 cursor-pointer" />;
-  }
-  if (property.type === 'select') {
-    const opts = property.config?.options || [];
-    return (
-      <select value={value || ''} onChange={e => onChange(e.target.value)}
-        className={`text-xs bg-transparent border-0 outline-none text-gray-700 dark:text-gray-300 cursor-pointer ${compact ? 'max-w-[100px]' : 'max-w-[120px]'}`}>
+export default function CellEditor({
+  value,
+  property,
+  onChange,
+  readOnly = false,
+  disabled = false,
+  error: formulaError,
+}) {
+  const cancelBlur = useRef(false);
+  const [local, setLocal] = useState(value ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [users, setUsers] = useState([]);
+  useEffect(() => setLocal(value ?? ""), [value]);
+  useEffect(() => {
+    let live = true;
+    if (property.type === "person")
+      api
+        .get("/auth/users")
+        .then((r) => {
+          if (live) setUsers(r.data.data || []);
+        })
+        .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [property.type]);
+  const locked =
+    readOnly ||
+    disabled ||
+    COMPUTED_TYPES.has(property.type) ||
+    property.canEdit === false;
+  const commit = async (next) => {
+    if (locked || JSON.stringify(next) === JSON.stringify(value ?? "")) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onChange(next);
+    } catch (e) {
+      setLocal(value ?? "");
+      setError(apiError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const empty = value === null || value === undefined || value === "";
+  let control;
+  if (property.type === "relation")
+    control = (
+      <RelationCell
+        value={value}
+        property={property}
+        onChange={commit}
+        readOnly={locked}
+      />
+    );
+  else if (locked && property.type === "files")
+    control = (
+      <span>
+        {(Array.isArray(value) ? value : []).map((file, i) => (
+          <a
+            key={i}
+            className="underline mr-2"
+            href={safeLink(file.url) || undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {file.name || "File"}
+          </a>
+        ))}
+      </span>
+    );
+  else if (locked && property.type === "person")
+    control = (
+      <span>
+        {(Array.isArray(value) ? value : [])
+          .map(
+            (id) =>
+              users.find((u) => u.id === id)?.username || "Unavailable person",
+          )
+          .join(", ") || "—"}
+      </span>
+    );
+  else if (locked) {
+    const link = ["url", "email", "phone"].includes(property.type)
+      ? safeLink(
+          property.type === "email"
+            ? `mailto:${value}`
+            : property.type === "phone"
+              ? `tel:${value}`
+              : value,
+        )
+      : null;
+    control =
+      link && !empty ? (
+        <a
+          href={link}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline"
+        >
+          {prettyValue(value, property)}
+        </a>
+      ) : (
+        <span title={formulaError || ""}>{prettyValue(value, property)}</span>
+      );
+  } else if (property.type === "checkbox")
+    control = (
+      <input
+        aria-label={property.name}
+        type="checkbox"
+        checked={value === true || value === 1 || value === "true"}
+        disabled={saving}
+        onChange={(e) => commit(e.target.checked)}
+      />
+    );
+  else if (["select", "status"].includes(property.type))
+    control = (
+      <select
+        aria-label={property.name}
+        value={value ?? ""}
+        disabled={saving}
+        onChange={(e) => commit(e.target.value || null)}
+      >
         <option value="">—</option>
-        {opts.map(o => <option key={o} value={o}>{o}</option>)}
+        {optionsFor(property).map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
       </select>
     );
-  }
-  return editing ? (
-    <input autoFocus value={local}
-      type={property.type === 'number' ? 'number' : property.type === 'date' ? 'date' : 'text'}
-      onChange={e => setLocal(e.target.value)}
-      onBlur={commit} onKeyDown={e => e.key === 'Enter' && commit()}
-      className="w-full bg-transparent outline-none border-b border-blue-400 text-sm text-gray-800 dark:text-gray-200" />
-  ) : (
-    <span onClick={() => setEditing(true)}
-      className={`cursor-text min-w-[40px] inline-block text-gray-800 dark:text-gray-200 text-sm ${isName ? 'font-medium' : ''} ${!value ? 'text-gray-300' : ''}`}>
-      {value ? String(value) : (isName ? 'Untitled' : '—')}
-    </span>
+  else if (property.type === "multi_select" || property.type === "person") {
+    const opts =
+      property.type === "person"
+        ? users.map((u) => ({ id: u.id, name: u.username }))
+        : optionsFor(property);
+    const current = Array.isArray(value) ? value : value ? [value] : [];
+    control = (
+      <div className="flex flex-wrap gap-1">
+        {current.map((id) => (
+          <button
+            type="button"
+            className="db-chip"
+            key={id}
+            onClick={() => commit(current.filter((x) => x !== id))}
+            title="Remove"
+          >
+            {opts.find((o) => o.id === id)?.name ||
+              (property.type === "person" ? "Unavailable person" : id)}{" "}
+            ×
+          </button>
+        ))}
+        <select
+          aria-label={`Add ${property.name}`}
+          value=""
+          disabled={saving}
+          onChange={(e) => {
+            if (e.target.value) commit([...current, e.target.value]);
+          }}
+        >
+          <option value="">+ Choose</option>
+          {opts
+            .filter((o) => !current.includes(o.id))
+            .map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+        </select>
+      </div>
+    );
+  } else if (property.type === "date") {
+    const data =
+      typeof local === "object" && local
+        ? local
+        : { start: local || "", end: null };
+    const update = (key, val) => setLocal({ ...data, [key]: val || null });
+    control = (
+      <div className="space-y-1 w-full">
+        <input
+          aria-label={`${property.name} start`}
+          type={data.includeTime ? "datetime-local" : "date"}
+          value={(data.start || "").replace(/Z$/, "")}
+          disabled={saving}
+          onChange={(e) => update("start", e.target.value)}
+          onBlur={() => commit(data.start ? data : null)}
+        />
+        {data.end != null && (
+          <input
+            aria-label={`${property.name} end`}
+            type={data.includeTime ? "datetime-local" : "date"}
+            value={(data.end || "").replace(/Z$/, "")}
+            disabled={saving}
+            onChange={(e) => update("end", e.target.value)}
+            onBlur={() => commit(data.start ? data : null)}
+          />
+        )}
+        <div className="flex gap-2 text-xs">
+          <label>
+            <input
+              type="checkbox"
+              checked={data.end != null}
+              onChange={(e) => {
+                const next = {
+                  ...data,
+                  end: e.target.checked ? data.start || "" : null,
+                };
+                setLocal(next);
+                if (next.start) commit(next);
+              }}
+            />{" "}
+            Range
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={!!data.includeTime}
+              onChange={(e) => {
+                const next = {
+                  ...data,
+                  includeTime: e.target.checked,
+                  start:
+                    (data.start || "").slice(0, 10) +
+                    (e.target.checked && data.start ? "T09:00" : ""),
+                  end: data.end
+                    ? data.end.slice(0, 10) + (e.target.checked ? "T09:00" : "")
+                    : data.end,
+                };
+                setLocal(next);
+                if (next.start) commit(next);
+              }}
+            />{" "}
+            Time
+          </label>
+        </div>
+      </div>
+    );
+  } else if (property.type === "place") {
+    const place =
+      typeof local === "object" && local
+        ? local
+        : { label: typeof local === "string" ? local : "", lat: "", lon: "" };
+    const field = (key, placeholder) => (
+      <input
+        aria-label={`${property.name} ${key}`}
+        placeholder={placeholder}
+        value={place[key] ?? ""}
+        type={key === "label" ? "text" : "number"}
+        step="any"
+        onChange={(e) => setLocal({ ...place, [key]: e.target.value })}
+      />
+    );
+    control = (
+      <div className="space-y-1">
+        {field("label", "Place name")}
+        <div className="flex gap-1">
+          {field("lat", "Latitude")}
+          {field("lon", "Longitude")}
+        </div>
+        <button
+          type="button"
+          className="db-button"
+          disabled={saving}
+          onClick={() =>
+            commit({
+              label: place.label,
+              ...(place.lat != null && place.lat !== ""
+                ? { lat: Number(place.lat) }
+                : {}),
+              ...(place.lon != null && place.lon !== ""
+                ? { lon: Number(place.lon) }
+                : {}),
+            })
+          }
+        >
+          Save place
+        </button>
+      </div>
+    );
+  } else if (property.type === "files") {
+    const files = Array.isArray(value) ? value : [];
+    control = (
+      <div className="space-y-1">
+        {files.map((f, i) => (
+          <div key={`${f.url}-${i}`} className="flex gap-2">
+            <a
+              href={safeLink(f.url) || "#"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline truncate"
+            >
+              {f.name || f.url}
+            </a>
+            <button
+              type="button"
+              aria-label="Remove file link"
+              onClick={() => commit(files.filter((_, n) => n !== i))}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <input
+          aria-label={`Add ${property.name} URL`}
+          type="url"
+          placeholder="Paste file URL, then Enter"
+          value={typeof local === "string" ? local : ""}
+          onChange={(e) => setLocal(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (safeLink(local)) {
+                commit([
+                  ...files,
+                  { name: local.split("/").pop() || "File", url: local },
+                ]);
+                setLocal("");
+              }
+            }
+          }}
+        />
+      </div>
+    );
+  } else
+    control = (
+      <input
+        aria-label={property.name}
+        type={
+          property.type === "number"
+            ? "number"
+            : property.type === "email"
+              ? "email"
+              : property.type === "phone"
+                ? "tel"
+                : property.type === "url"
+                  ? "url"
+                  : "text"
+        }
+        step={property.type === "number" ? "any" : undefined}
+        value={
+          typeof local === "string" || typeof local === "number" ? local : ""
+        }
+        disabled={saving}
+        onChange={(e) => setLocal(e.target.value)}
+        onBlur={() => {
+          if (cancelBlur.current) {
+            cancelBlur.current = false;
+            return;
+          }
+          commit(
+            property.type === "number"
+              ? local === ""
+                ? null
+                : Number(local)
+              : local,
+          );
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+          if (e.key === "Escape") {
+            cancelBlur.current = true;
+            setLocal(value ?? "");
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    );
+  return (
+    <div>
+      <div className={`db-cell ${saving ? "opacity-50" : ""}`}>{control}</div>
+      {(error || formulaError) && (
+        <p role="alert" className="db-row-error">
+          {error || formulaError}
+        </p>
+      )}
+    </div>
   );
-};
-
-export default CellEditor;
+}

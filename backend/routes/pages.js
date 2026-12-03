@@ -1,136 +1,339 @@
-const express = require('express');
-const { v4: uuidv4 } = require('uuid');
-const Database = require('better-sqlite3');
-const path = require('path');
-const { authenticateToken } = require('../middleware/auth');
-const { snapshotPage } = require('./versions');
-
+const express = require("express");
+const { v4: uuid } = require("uuid");
+const { getDb } = require("../db/connection");
+const { authenticateToken } = require("../middleware/auth");
+const {
+  getAccess,
+  requirePageAccess,
+  publicAccess,
+} = require("../middleware/access");
+const { safeUrl } = require("../utils/sanitize");
+const { snapshotPage } = require("./versions");
 const router = express.Router();
-const db = new Database(path.join(__dirname, '..', 'data', 'notion.db'));
-
-// GET /api/pages — return pages visible to this user
-router.get('/', authenticateToken, (req, res) => {
-  const userId = req.user.id;
-  const pages = db.prepare(`
-    SELECT p.id, p.title, p.type, p.icon, p.cover_url, p.full_width, p.parent_id, p.sharing, p.owner_id
-    FROM pages p
-    WHERE p.owner_id = ?
-       OR p.sharing = 'shared'
-       OR p.sharing = 'public'
-       OR EXISTS (
-         SELECT 1 FROM page_permissions pp WHERE pp.page_id = p.id AND pp.user_id = ?
-       )
-    ORDER BY p.created_at ASC
-  `).all(userId, userId);
-  res.json({ data: pages });
-});
-
-// POST /api/pages
-router.post('/', authenticateToken, (req, res) => {
-  const { title, type, parent_id, icon } = req.body;
-  const owner_id = req.user.id;
-
-  if (!title) return res.status(400).json({ error: 'Title is required' });
-  if (!type) return res.status(400).json({ error: 'Type is required' });
-
-  const id = uuidv4();
-  const now = new Date().toISOString();
-
-  db.prepare(`
-    INSERT INTO pages (id, title, type, icon, parent_id, owner_id, sharing, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'private', ?, ?)
-  `).run(id, title.trim() || 'Untitled', type, icon || null, parent_id || null, owner_id, now, now);
-
-  if (type === 'database') {
-    db.prepare(`
-      INSERT INTO db_properties (id, database_id, name, type, config, position)
-      VALUES (?, ?, 'Name', 'text', '{}', 0)
-    `).run(uuidv4(), id);
+const db = getDb();
+const parse = (s) => {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return {};
   }
-
-  const createdPage = db.prepare(`
-    SELECT id, title, type, icon, cover_url, full_width, parent_id, owner_id, sharing, created_at, updated_at
-    FROM pages WHERE id = ?
-  `).get(id);
-
-  res.status(201).json({ data: createdPage });
+};
+function response(page, userId) {
+  return { ...page, access: publicAccess(getAccess(db, userId, page.id)) };
+}
+function descendants(id) {
+  const ids = new Set();
+  const queue = [id];
+  while (queue.length) {
+    const x = queue.shift();
+    if (ids.has(x)) continue;
+    ids.add(x);
+    queue.push(
+      ...db
+        .prepare("SELECT id FROM pages WHERE parent_id=?")
+        .all(x)
+        .map((p) => p.id),
+    );
+  }
+  return [...ids];
+}
+router.use(authenticateToken);
+router.get("/", (req, res) =>
+  res.json({
+    data: db
+      .prepare(
+        "SELECT * FROM pages WHERE trashed_at IS NULL ORDER BY created_at,id",
+      )
+      .all()
+      .filter((p) => getAccess(db, req.user.id, p.id).canRead)
+      .map((p) => response(p, req.user.id)),
+  }),
+);
+router.get("/trash", (req, res) =>
+  res.json({
+    data: db
+      .prepare(
+        "SELECT * FROM pages WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC",
+      )
+      .all()
+      .filter(
+        (p) =>
+          getAccess(db, req.user.id, p.id, { includeTrashed: true }).canManage,
+      ),
+  }),
+);
+router.post("/", (req, res) => {
+  const {
+    title = "Untitled",
+    type = "page",
+    parent_id = null,
+    icon = null,
+  } = req.body;
+  if (typeof title !== "string" || !["page", "database"].includes(type))
+    return res.status(400).json({ error: "Invalid page" });
+  if (parent_id && !getAccess(db, req.user.id, parent_id).canEdit)
+    return res.status(403).json({ error: "Cannot create a page here" });
+  if (
+    parent_id &&
+    db.prepare("SELECT type FROM pages WHERE id=?").get(parent_id)?.type ===
+      "database"
+  )
+    return res
+      .status(400)
+      .json({ error: "Create database items through the database New action" });
+  const id = uuid();
+  db.transaction(() => {
+    db.prepare(
+      "INSERT INTO pages(id,title,type,parent_id,owner_id,icon)VALUES(?,?,?,?,?,?)",
+    ).run(id, title.trim() || "Untitled", type, parent_id, req.user.id, icon);
+    if (type === "database") {
+      db.prepare(
+        "INSERT INTO db_properties(id,database_id,name,type,config,position,is_title)VALUES(?,?,'Name','text','{}',0,1)",
+      ).run(uuid(), id);
+      db.prepare(
+        "INSERT INTO database_sources(id,page_id,name)VALUES(?,?,?)",
+      ).run(id, id, title);
+      db.prepare(
+        "INSERT INTO container_sources(container_id,source_id)VALUES(?,?)",
+      ).run(id, id);
+    }
+  })();
+  res
+    .status(201)
+    .json({
+      data: response(
+        db.prepare("SELECT * FROM pages WHERE id=?").get(id),
+        req.user.id,
+      ),
+    });
 });
-
-// GET /api/pages/:id
-router.get('/:id', authenticateToken, (req, res) => {
-  const { id } = req.params;
-  const page = db.prepare(`
-    SELECT id, title, type, icon, cover_url, full_width, parent_id, sharing, owner_id, created_at, updated_at
-    FROM pages WHERE id = ?
-  `).get(id);
-  if (!page) return res.status(404).json({ error: 'Page not found' });
-  res.json({ data: page });
-});
-
-// PATCH /api/pages/:id
-router.patch('/:id', authenticateToken, (req, res) => {
-  const { id } = req.params;
-  const { title, icon, cover_url, sharing, parent_id, full_width } = req.body;
-
-  // Snapshot the page state before applying title/icon changes (content-affecting edits)
-  if (title !== undefined || icon !== undefined) {
+router.get("/:id/access", requirePageAccess("read"), (req, res) =>
+  res.json({ data: publicAccess(req.pageAccess) }),
+);
+router.get("/:id/backlinks", requirePageAccess("read"), (req, res) =>
+  res.json({
+    data: db
+      .prepare(
+        "SELECT DISTINCT p.id,p.title,p.icon,p.type,r.source_block_id,r.kind FROM page_references r JOIN pages p ON p.id=r.source_page_id WHERE r.target_page_id=?",
+      )
+      .all(req.params.id)
+      .filter((p) => getAccess(db, req.user.id, p.id).canRead),
+  }),
+);
+router.get("/:id", requirePageAccess("read"), (req, res) =>
+  res.json({ data: response(req.page, req.user.id) }),
+);
+router.patch("/:id", requirePageAccess("read"), (req, res) => {
+  const id = req.params.id,
+    current = req.page,
+    a = req.pageAccess,
+    body = req.body;
+  const manageFields = ["sharing", "inherit_permissions", "locked"];
+  const contentFields = [
+    "title",
+    "icon",
+    "cover_url",
+    "full_width",
+    "font",
+    "small_text",
+    "cover_position",
+    "parent_id",
+    "archived_at",
+  ];
+  if (manageFields.some((k) => body[k] !== undefined) && !a.canManage)
+    return res.status(403).json({ error: "Full access is required" });
+  if (contentFields.some((k) => body[k] !== undefined) && !a.canEdit)
+    return res
+      .status(403)
+      .json({
+        error: current.locked ? "Unlock this page first" : "Cannot edit page",
+      });
+  if (body.revision !== undefined && body.revision !== current.revision)
+    return res
+      .status(409)
+      .json({
+        error: "This page changed. Reload before saving.",
+        data: response(current, req.user.id),
+      });
+  if (
+    body.sharing !== undefined &&
+    !["private", "shared", "public"].includes(body.sharing)
+  )
+    return res.status(400).json({ error: "Invalid sharing" });
+  if (
+    body.font !== undefined &&
+    !["default", "serif", "mono"].includes(body.font)
+  )
+    return res.status(400).json({ error: "Invalid font" });
+  if (body.parent_id !== undefined && body.parent_id !== current.parent_id) {
+    if (db.prepare("SELECT id FROM db_rows WHERE page_id=?").get(id))
+      return res
+        .status(400)
+        .json({ error: "Database items must remain in their source" });
+    if (
+      body.parent_id &&
+      (descendants(id).includes(body.parent_id) ||
+        !getAccess(db, req.user.id, body.parent_id).canEdit)
+    )
+      return res.status(400).json({ error: "Invalid destination" });
+    if (
+      body.parent_id &&
+      db.prepare("SELECT type FROM pages WHERE id=?").get(body.parent_id)
+        ?.type === "database"
+    )
+      return res.status(400).json({ error: "Use database item creation" });
+  }
+  const values = {};
+  for (const k of [...contentFields, ...manageFields])
+    if (body[k] !== undefined) values[k] = body[k];
+  if ("title" in values) {
+    if (typeof values.title !== "string")
+      return res.status(400).json({ error: "Invalid title" });
+    values.title = values.title.trim().slice(0, 1000) || "Untitled";
+  }
+  if ("cover_url" in values) values.cover_url = safeUrl(values.cover_url);
+  for (const k of ["full_width", "small_text", "locked", "inherit_permissions"])
+    if (k in values) values[k] = values[k] ? 1 : 0;
+  if ("cover_position" in values)
+    values.cover_position = Math.max(
+      0,
+      Math.min(100, Number(values.cover_position) || 50),
+    );
+  if ("archived_at" in values)
+    values.archived_at = values.archived_at ? new Date().toISOString() : null;
+  if (!Object.keys(values).length)
+    return res.status(400).json({ error: "No valid fields" });
+  db.transaction(() => {
     snapshotPage(id, req.user.id);
-  }
-
-  const updates = [];
-  const values = [];
-
-  if (title !== undefined) { updates.push('title = ?'); values.push(title.trim() || 'Untitled'); }
-  if (icon !== undefined) { updates.push('icon = ?'); values.push(icon); }
-  if (cover_url !== undefined) { updates.push('cover_url = ?'); values.push(cover_url); }
-  if (sharing !== undefined) {
-    if (!['private', 'shared', 'public'].includes(sharing))
-      return res.status(400).json({ error: 'Invalid sharing value' });
-    updates.push('sharing = ?'); values.push(sharing);
-  }
-  if (parent_id !== undefined) { updates.push('parent_id = ?'); values.push(parent_id); }
-  if (full_width !== undefined) { updates.push('full_width = ?'); values.push(full_width ? 1 : 0); }
-  if (updates.length === 0) return res.status(400).json({ error: 'No fields to update' });
-
-  updates.push('updated_at = ?');
-  values.push(new Date().toISOString());
-  values.push(id);
-
-  db.prepare(`UPDATE pages SET ${updates.join(', ')} WHERE id = ?`).run(...values);
-
-  const updatedPage = db.prepare(`
-    SELECT id, title, type, icon, cover_url, full_width, parent_id, owner_id, sharing, created_at, updated_at
-    FROM pages WHERE id = ?
-  `).get(id);
-
-  if (!updatedPage) return res.status(404).json({ error: 'Page not found' });
-  res.json({ data: updatedPage });
-});
-
-// DELETE /api/pages/all — MUST be before /:id route
-router.delete('/all', authenticateToken, (req, res) => {
-  const userId = req.user.id;
-  const deleteAll = db.transaction(() => {
-    const pages = db.prepare('SELECT id FROM pages WHERE owner_id = ?').all(userId);
-    const pageIds = pages.map(p => p.id);
-    if (pageIds.length === 0) return 0;
-    const placeholders = pageIds.map(() => '?').join(',');
-    db.prepare(`DELETE FROM blocks WHERE page_id IN (${placeholders})`).run(...pageIds);
-    db.prepare(`DELETE FROM db_rows WHERE database_id IN (${placeholders})`).run(...pageIds);
-    db.prepare(`DELETE FROM db_properties WHERE database_id IN (${placeholders})`).run(...pageIds);
-    const result = db.prepare('DELETE FROM pages WHERE owner_id = ?').run(userId);
-    return result.changes;
+    const keys = Object.keys(values);
+    db.prepare(
+      `UPDATE pages SET ${keys.map((k) => `${k}=?`).join(",")},updated_at=?,revision=revision+1 WHERE id=?`,
+    ).run(...keys.map((k) => values[k]), new Date().toISOString(), id);
+    if (values.title) {
+      const row = db.prepare("SELECT * FROM db_rows WHERE page_id=?").get(id);
+      if (row) {
+        const p = db
+          .prepare(
+            "SELECT id FROM db_properties WHERE database_id=? AND is_title=1",
+          )
+          .get(row.database_id);
+        if (p)
+          db.prepare("UPDATE db_rows SET cells=?,updated_at=? WHERE id=?").run(
+            JSON.stringify({ ...parse(row.cells), [p.id]: values.title }),
+            new Date().toISOString(),
+            row.id,
+          );
+      }
+    }
+  })();
+  res.json({
+    data: response(
+      db.prepare("SELECT * FROM pages WHERE id=?").get(id),
+      req.user.id,
+    ),
   });
-  const count = deleteAll();
-  res.json({ data: { deleted: count } });
 });
-
-// DELETE /api/pages/:id
-router.delete('/:id', authenticateToken, (req, res) => {
-  const { id } = req.params;
-  const result = db.prepare('DELETE FROM pages WHERE id = ?').run(id);
-  if (result.changes === 0) return res.status(404).json({ error: 'Page not found' });
+router.delete("/:id", requirePageAccess("manage"), (req, res) => {
+  const ids = descendants(req.params.id);
+  if (ids.some((id) => !getAccess(db, req.user.id, id).canManage))
+    return res
+      .status(403)
+      .json({ error: "Some child pages cannot be trashed" });
+  const now = new Date().toISOString();
+  db.transaction(() =>
+    ids.forEach((id) =>
+      db
+        .prepare("UPDATE pages SET trashed_at=?,revision=revision+1 WHERE id=?")
+        .run(now, id),
+    ),
+  )();
   res.status(204).send();
 });
-
+router.post(
+  "/:id/restore",
+  requirePageAccess("manage", "id", { includeTrashed: true }),
+  (req, res) => {
+    const page = req.page;
+    if (
+      page.parent_id &&
+      db.prepare("SELECT trashed_at FROM pages WHERE id=?").get(page.parent_id)
+        ?.trashed_at
+    )
+      return res.status(400).json({ error: "Restore the parent page first" });
+    const ids = descendants(page.id);
+    db.transaction(() =>
+      ids
+        .filter(
+          (id) =>
+            db.prepare("SELECT trashed_at FROM pages WHERE id=?").get(id)
+              ?.trashed_at === page.trashed_at,
+        )
+        .forEach((id) =>
+          db
+            .prepare(
+              "UPDATE pages SET trashed_at=NULL,revision=revision+1 WHERE id=?",
+            )
+            .run(id),
+        ),
+    )();
+    res.json({
+      data: response(
+        db.prepare("SELECT * FROM pages WHERE id=?").get(page.id),
+        req.user.id,
+      ),
+    });
+  },
+);
+router.post("/:id/duplicate", requirePageAccess("read"), (req, res) => {
+  const source = req.page;
+  if (source.type === "database")
+    return res
+      .status(400)
+      .json({ error: "Use a database template to duplicate item content" });
+  const id = uuid();
+  db.transaction(() => {
+    db.prepare(
+      "INSERT INTO pages(id,title,type,icon,cover_url,owner_id)VALUES(?,?,?,?,?,?)",
+    ).run(
+      id,
+      `${source.title} (copy)`,
+      "page",
+      source.icon,
+      source.cover_url,
+      req.user.id,
+    );
+    const original = db
+      .prepare("SELECT * FROM blocks WHERE page_id=?")
+      .all(source.id)
+      .map((b) => ({ ...b, content: parse(b.content) }));
+    const blocks = require("../services/databaseService").cloneTemplateBlocks(
+      original,
+    );
+    for (const b of blocks)
+      db.prepare(
+        "INSERT INTO blocks(id,page_id,type,content,color,position,parent_block_id)VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        b.id,
+        id,
+        b.type,
+        JSON.stringify(b.content),
+        b.color,
+        b.position,
+        b.parent_block_id || null,
+      );
+    require("../services/references").indexReferences(
+      db,
+      id,
+      db.prepare("SELECT * FROM blocks WHERE page_id=?").all(id),
+    );
+  })();
+  res
+    .status(201)
+    .json({
+      data: response(
+        db.prepare("SELECT * FROM pages WHERE id=?").get(id),
+        req.user.id,
+      ),
+    });
+});
 module.exports = router;

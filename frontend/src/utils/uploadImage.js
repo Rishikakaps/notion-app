@@ -1,16 +1,17 @@
-const uploadImage = async (file) => {
-  const token = localStorage.getItem('notion_token');
+const uploadImage = async (file, pageId) => {
+  const token = localStorage.getItem("notion_token");
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append("file", file);
+  if (pageId) formData.append("pageId", pageId);
 
-  const res = await fetch('/api/upload/image', {
-    method: 'POST',
+  const res = await fetch("/api/upload/image", {
+    method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
   });
 
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Upload failed');
+  if (!res.ok) throw new Error(data.error || "Upload failed");
   return data.data.url;
 };
 

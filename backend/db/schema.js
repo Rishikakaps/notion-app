@@ -1,4 +1,4 @@
-const { v4: uuidv4 } = require('uuid');
+const { v4: uuidv4 } = require("uuid");
 
 function runSchema(db) {
   // Users table
@@ -60,7 +60,9 @@ function runSchema(db) {
       FOREIGN KEY (created_by) REFERENCES users(id)
     );
   `);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_page_versions_page_id ON page_versions(page_id, created_at DESC);`);
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_page_versions_page_id ON page_versions(page_id, created_at DESC);`,
+  );
 
   // DB Properties table
   db.exec(`
@@ -133,7 +135,9 @@ function runSchema(db) {
       FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE
     );
   `);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_user_page_state_user ON user_page_state(user_id);`);
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_user_page_state_user ON user_page_state(user_id);`,
+  );
 
   // Sidebar Folders — organizational layer independent of page parent_id hierarchy.
   // A folder can nest inside another folder (parent_folder_id), and is owned per-user
@@ -153,8 +157,12 @@ function runSchema(db) {
       FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
     );
   `);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_sidebar_folders_owner ON sidebar_folders(owner_id);`);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_sidebar_folders_parent ON sidebar_folders(parent_folder_id);`);
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_sidebar_folders_owner ON sidebar_folders(owner_id);`,
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_sidebar_folders_parent ON sidebar_folders(parent_folder_id);`,
+  );
 
   // Folder Items — links a page (any type: page, database, or inline-database page) to a folder.
   // A page can belong to multiple folders since this is a tagging layer, not a move operation.
@@ -173,8 +181,12 @@ function runSchema(db) {
       FOREIGN KEY (added_by) REFERENCES users(id)
     );
   `);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_folder_items_folder ON folder_items(folder_id);`);
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_folder_items_page ON folder_items(page_id);`);
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_folder_items_folder ON folder_items(folder_id);`,
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_folder_items_page ON folder_items(page_id);`,
+  );
 
   // Page Permissions table
   db.exec(`
@@ -209,6 +221,66 @@ function runSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_pages_parent_id ON pages(parent_id);
     CREATE INDEX IF NOT EXISTS idx_pages_owner_id ON pages(owner_id);
   `);
+  const columns = new Set(
+    db
+      .prepare("PRAGMA table_info(pages)")
+      .all()
+      .map((c) => c.name),
+  );
+  for (const [name, definition] of Object.entries({
+    trashed_at: "TEXT",
+    archived_at: "TEXT",
+    locked: "INTEGER NOT NULL DEFAULT 0",
+    revision: "INTEGER NOT NULL DEFAULT 0",
+    inherit_permissions: "INTEGER NOT NULL DEFAULT 1",
+    font: "TEXT NOT NULL DEFAULT 'default'",
+    small_text: "INTEGER NOT NULL DEFAULT 0",
+    cover_position: "INTEGER NOT NULL DEFAULT 50",
+  }))
+    if (!columns.has(name))
+      db.exec(`ALTER TABLE pages ADD COLUMN ${name} ${definition}`);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS page_references (
+      source_page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      source_block_id TEXT NOT NULL, target_page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'mention', PRIMARY KEY(source_block_id, target_page_id, kind)
+    );
+    CREATE INDEX IF NOT EXISTS idx_references_target ON page_references(target_page_id);
+    CREATE TABLE IF NOT EXISTS assets (
+      filename TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), page_id TEXT REFERENCES pages(id),
+      name TEXT, mime TEXT, size INTEGER, created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), page_id TEXT REFERENCES pages(id) ON DELETE CASCADE,
+      content TEXT NOT NULL, read_at TEXT, created_at TEXT DEFAULT (datetime('now'))
+    );
+  `);
+  const commentColumns = new Set(
+    db
+      .prepare("PRAGMA table_info(comments)")
+      .all()
+      .map((c) => c.name),
+  );
+  for (const [name, definition] of Object.entries({
+    parent_id: "TEXT",
+    block_id: "TEXT",
+    resolved_at: "TEXT",
+    updated_at: "TEXT",
+    reactions: "TEXT NOT NULL DEFAULT '{}'",
+  })) {
+    if (!commentColumns.has(name))
+      db.exec(`ALTER TABLE comments ADD COLUMN ${name} ${definition}`);
+  }
+  if (
+    !db
+      .prepare("PRAGMA table_info(users)")
+      .all()
+      .some((c) => c.name === "auth_version")
+  )
+    db.exec(
+      "ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0",
+    );
+  require("./databaseSchema").runDatabaseSchema(db);
 }
 
 module.exports = { runSchema };
