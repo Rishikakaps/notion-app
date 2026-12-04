@@ -14,6 +14,19 @@ The backend port is bound to loopback by default. Use HTTPS and set `PUBLIC_APP_
 
 The upstream repository tracks a legacy `.env`. Use fresh credentials in `.env.local` and rotate any active credentials that were committed. The backend reads `backend/.env` for local development or receives its environment from Compose.
 
+## Install on Mac and Windows and share pages
+
+Run one workspace server that both computers can reach at the same HTTPS address. If you use it from different networks, use an always-on host or a private network connection to the host. Each client connects to the same server and its SQLite volume.
+
+1. Set `USER2_NAME` and `USER2_PASS` in the ignored `.env.local` to provision the second account, then start or restart the backend. Each person uses a separate login.
+2. Open the workspace URL in Safari on Mac and choose **Share → Add to Dock**. In Microsoft Edge on Windows, open **Settings and more → More tools → Apps → Install this site as an app**. The workspace also has installation instructions in **Settings → Desktop app**.
+3. Open a page and choose **Share → Direct access**. Select the other account, grant **Can edit**, and give them the page URL. They can edit after signing in. Pages are private by default.
+4. When both editors are online, clean views pick up changes automatically. Edits to separate blocks merge on save. Overlapping changes show a conflict with an option to download the unsaved draft.
+
+The installed web app uses your hosted workspace. Content in official Notion stays in its own workspace. To edit an official Notion page together, invite the other Notion account to that page with **Can edit** from its Share menu.
+
+[Install a Safari web app](https://support.apple.com/en-us/104996) · [Install an Edge web app](https://support.microsoft.com/en-us/edge/install-manage-or-uninstall-apps-in-microsoft-edge) · [Notion sharing permissions](https://www.notion.com/help/sharing-and-permissions)
+
 ## What is included
 
 - Pages and nested pages, page mentions/backlinks, public reading, inherited access, locking, archive, Trash/restore, fonts/width/cover positioning and page duplication.

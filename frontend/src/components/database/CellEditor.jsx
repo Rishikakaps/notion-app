@@ -22,6 +22,13 @@ export default function CellEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [users, setUsers] = useState([]);
+  const [canLookup,setCanLookup]=useState(false);
+  const [places,setPlaces]=useState([]);
+  const [lookingUp,setLookingUp]=useState(false);
+  useEffect(()=>{
+    if(property.type==="place" && !readOnly)
+      api.get("/locations/config").then(({data})=>setCanLookup(data.data.geocoder)).catch(()=>{});
+  },[property.type,readOnly]);
   useEffect(() => setLocal(value ?? ""), [value]);
   useEffect(() => {
     let live = true;
@@ -287,6 +294,16 @@ export default function CellEditor({
         >
           Save place
         </button>
+        {canLookup && !locked && <button type="button" className="db-button" disabled={lookingUp || String(place.label || "").trim().length<3} onClick={async()=>{
+          setLookingUp(true);setError("");setPlaces([]);
+          try {const {data}=await api.post("/locations/lookup",{query:place.label});setPlaces(data.data);}
+          catch(error){setError(apiError(error));}
+          finally{setLookingUp(false);}
+        }}>{lookingUp ? "Searching…" : "Look up place"}</button>}
+        {places.map((match)=><button type="button" className="db-chip" key={match.lat+":"+match.lon} onClick={()=>{
+          setLocal(match);setPlaces([]);commit(match);
+        }}>{match.label}</button>)}
+
       </div>
     );
   } else if (property.type === "files") {

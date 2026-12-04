@@ -387,6 +387,7 @@ export default function DatabaseSurface({
     onRowClick: openRow,
     onNewRow: createRow,
     onCellChange: changeCell,
+    sourceId,
     onCellsChange: changeCells,
     onChange: changeCell,
     readOnly: !canEdit,

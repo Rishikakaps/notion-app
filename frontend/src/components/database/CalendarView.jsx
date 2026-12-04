@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import {
   dateStart,
   dateEnd,
@@ -6,6 +6,7 @@ import {
   localDate,
   rowTitle,
 } from "../../utils/databaseValues";
+import { calendarOccurrences } from "../../utils/calendarRecurrence";
 export default function CalendarView({
   rows,
   properties,
@@ -43,6 +44,17 @@ export default function CalendarView({
     endProperty
       ? dateStart(row.cells?.[endProperty.id])
       : dateEnd(row.cells?.[date?.id]);
+  const entries=useMemo(()=>{
+    const visible = new Map(days.map((day)=>[localDate(day),[]]));
+    const start=localDate(days[0]), end=localDate(days.at(-1));
+    for(const row of rows){
+      const rule=row.cells?.[config.recurrenceProperty];
+      const periods=calendarOccurrences(dateStart(row.cells?.[date?.id]),endFor(row),rule,start,end);
+      for(const period of periods) for(const [key,list] of visible)
+        if(period.start<=key && key<=period.end) list.push({row,period});
+    }
+    return visible;
+  },[rows,config.recurrenceProperty,date?.id,endProperty?.id,localDate(days[0]),localDate(days.at(-1))]);
   const drop = async (e, day) => {
     e.preventDefault();
     if (readOnly || !date) return;
@@ -159,27 +171,18 @@ export default function CalendarView({
                   </button>
                 )}
               </div>
-              {rows
-                .filter((row) => {
-                  const start = parseDay(row.cells?.[date.id]),
-                    end = parseDay(endFor(row));
-                  if (!start) return false;
-                  const d = localDate(start),
-                    last = end ? localDate(end) : d;
-                  return d <= key && last >= key;
-                })
-                .map((row) => (
+              {entries.get(key).map(({row,period}) => (
                   <button
-                    key={row.id}
+                    key={row.id + ":" + period.index}
                     className="db-calendar-event"
-                    draggable={!readOnly && row.access?.canEdit !== false}
+                    draggable={!period.index && !readOnly && row.access?.canEdit !== false}
                     onDragStart={(e) =>
                       e.dataTransfer.setData("text/row", row.id)
                     }
                     onClick={() => onRowClick(row)}
                     title={rowTitle(row, properties)}
                   >
-                    {rowTitle(row, properties)}
+                    {!!period.index && <span aria-label="Recurring occurrence">↻ </span>}{rowTitle(row, properties)}
                   </button>
                 ))}
             </div>

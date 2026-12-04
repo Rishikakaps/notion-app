@@ -21,6 +21,7 @@ import CoverImage from "../components/shared/CoverImage";
 import VersionHistoryPanel from "../components/shared/VersionHistoryPanel";
 import CommentsPanel from "../components/shared/CommentsPanel";
 import Breadcrumb from "../components/shared/Breadcrumb";
+import PagePresence from "../components/blocks/PagePresence";
 import PageActions, { Backlinks } from "../components/shared/PageActions";
 import RowProperties from "../components/database/RowProperties";
 
@@ -41,6 +42,25 @@ const PageView = () => {
   const [showComments, setShowComments] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const titleRef = useRef(null);
+  const [remoteRevision, setRemoteRevision] = useState(null);
+  const [annotation, setAnnotation] = useState(null);
+  const [selectedText,setSelectedText] = useState(null);
+  const bodyRef = useRef(null);
+  useEffect(()=>setRemoteRevision(null),[pageId]);
+  useEffect(() => {
+    const watch = () => {
+      const selection=window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) {setSelectedText(null);return;}
+      const start=selection.anchorNode?.parentElement;
+      const end=selection.focusNode?.parentElement;
+      const block=start?.closest("[data-comment-block]");
+      const text=selection.toString().trim().slice(0,1000);
+      setSelectedText(block && bodyRef.current?.contains(block) && block.contains(end) && text ?
+        {blockId:block.dataset.commentBlock,text} : null);
+    };
+    document.addEventListener("selectionchange",watch);
+    return ()=>document.removeEventListener("selectionchange",watch);
+  },[pageId]);
 
   useEffect(() => {
     setLoading(true);
@@ -245,13 +265,22 @@ const PageView = () => {
             }
           />
           {/* Blocks */}
+          {selectedText && page?.access?.canComment && <button
+            className="text-sm underline mt-2"
+            onPointerDown={(event)=>event.preventDefault()}
+            onClick={()=>{setAnnotation(selectedText);setShowComments(true)}}
+          >Comment on selection</button>}
+          <PagePresence pageId={pageId} root={bodyRef} onRemoteChange={setRemoteRevision} />
+          <div ref={bodyRef}>
           <BlockEditor
             key={`${pageId}:${editorEpoch}`}
+            remoteRevision={remoteRevision}
             blocks={blocks}
             setBlocks={setBlocks}
             pageId={pageId}
             canEdit={canEdit}
           />
+          </div>
         </div>
       </div>
 
@@ -271,7 +300,7 @@ const PageView = () => {
         />
       )}
       {showComments && (
-        <CommentsPanel pageId={pageId} onClose={() => setShowComments(false)} />
+        <CommentsPanel pageId={pageId} annotation={annotation} onClearAnnotation={()=>setAnnotation(null)} onClose={() => {setShowComments(false);setAnnotation(null)}} />
       )}
       {showHistory && (
         <VersionHistoryPanel
