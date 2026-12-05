@@ -480,3 +480,14 @@ test("CSV and SQLite files become private databases without mutating the source"
   assert.deepEqual(fs.readFileSync(originalFile),raw);
   assert.equal((await request("GET",`/api/pages/${result.rootId}`,undefined,"b")).status,404);
 });
+
+test("a new dashboard is a private full-width page with empty editable columns", async () => {
+  const created = await request("POST", "/api/pages", { title: "Dashboard", template: "dashboard" });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.data.full_width, 1);
+  const blocksUrl = `/api/pages/${created.data.data.id}/blocks`;
+  const { data: blocks } = (await request("GET", blocksUrl)).data;
+  assert.equal(blocks.length, 1);
+  assert.deepEqual(blocks[0].content.columns.map((c) => c.blocks), [[], [], []]);
+  assert.equal((await request("GET", blocksUrl, undefined, "b")).status, 404);
+});

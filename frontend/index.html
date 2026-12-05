@@ -10,9 +10,8 @@
     <title>Personal Workspace</title>
     <script>
       // Apply dark mode before render to avoid flash
-      // Default to dark, persist preference in localStorage
       const saved = localStorage.getItem('theme');
-      const isDark = saved ? saved === 'dark' : true; // dark by default
+      const isDark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
       if (isDark) document.documentElement.classList.add('dark');
     </script>
   </head>

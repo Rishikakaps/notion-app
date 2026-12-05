@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import {
   dateStart,
   dateEnd,
@@ -22,39 +23,30 @@ export default function CalendarView({
   const date =
     properties.find((p) => p.id === config.dateProperty) ||
     properties.find((p) => p.type === "date");
-  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-  if (mode === "week") {
-    first.setTime(anchor.getTime());
-    first.setDate(first.getDate() - first.getDay());
-  } else first.setDate(first.getDate() - first.getDay());
-  const count = mode === "week" ? 7 : 42;
-  const days = Array.from({ length: count }, (_, i) => {
-    const d = new Date(first);
-    d.setDate(d.getDate() + i);
-    return d;
-  });
-  const navigate = (dir) => {
-    const d = new Date(anchor);
-    if (mode === "week") d.setDate(d.getDate() + 7 * dir);
-    else d.setMonth(d.getMonth() + dir);
-    setAnchor(d);
-  };
+  const first = mode === "month"
+    ? new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+    : new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
+  const leading = first.getDay();
+  const monthLength = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate();
+  first.setDate(first.getDate() - leading);
+  const count = mode === "week" ? 7 : Math.ceil((leading + monthLength) / 7) * 7;
+  const days = Array.from({ length: count }, (_, i) =>
+    new Date(first.getFullYear(), first.getMonth(), first.getDate() + i),
+  );
+  const dayKeys = days.map(localDate);
   const endProperty = properties.find((p) => p.id === config.endDateProperty);
   const endFor = (row) =>
-    endProperty
-      ? dateStart(row.cells?.[endProperty.id])
-      : dateEnd(row.cells?.[date?.id]);
-  const entries=useMemo(()=>{
-    const visible = new Map(days.map((day)=>[localDate(day),[]]));
-    const start=localDate(days[0]), end=localDate(days.at(-1));
-    for(const row of rows){
-      const rule=row.cells?.[config.recurrenceProperty];
-      const periods=calendarOccurrences(dateStart(row.cells?.[date?.id]),endFor(row),rule,start,end);
-      for(const period of periods) for(const [key,list] of visible)
-        if(period.start<=key && key<=period.end) list.push({row,period});
-    }
-    return visible;
-  },[rows,config.recurrenceProperty,date?.id,endProperty?.id,localDate(days[0]),localDate(days.at(-1))]);
+    endProperty ? dateStart(row.cells?.[endProperty.id]) : dateEnd(row.cells?.[date?.id]);
+  const occurrences = rows.flatMap((row) =>
+    calendarOccurrences(dateStart(row.cells?.[date?.id]), endFor(row),
+      row.cells?.[config.recurrenceProperty], dayKeys[0], dayKeys.at(-1))
+      .map((period) => ({ row, period })),
+  );
+  const navigate = (direction) => {
+    setAnchor((value) => mode === "week"
+      ? new Date(value.getFullYear(), value.getMonth(), value.getDate() + 7 * direction)
+      : new Date(value.getFullYear(), value.getMonth() + direction, 1));
+  };
   const drop = async (e, day) => {
     e.preventDefault();
     if (readOnly || !date) return;
@@ -63,7 +55,9 @@ export default function CalendarView({
     const old = row.cells?.[date.id];
     const start = parseDay(old);
     const end = parseDay(endFor(row));
-    const duration = start && end ? end.getTime() - start.getTime() : 0;
+    const dayNumber = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+    const duration = start && end ? dayNumber(end) - dayNumber(start) : 0;
+    const shiftedEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate() + duration);
     const target = localDate(day);
     const next =
       typeof old === "object" && old
@@ -75,7 +69,7 @@ export default function CalendarView({
                 ? "T" + old.start.split("T")[1]
                 : ""),
             end: old.end
-              ? localDate(new Date(day.getTime() + duration)) +
+              ? localDate(shiftedEnd) +
                 (old.includeTime && old.end?.includes("T")
                   ? "T" + old.end.split("T")[1]
                   : "")
@@ -85,7 +79,7 @@ export default function CalendarView({
     try {
       if (endProperty && end && onCellsChange) {
         const oldEnd = row.cells?.[endProperty.id];
-        const shifted = localDate(new Date(day.getTime() + duration));
+        const shifted = localDate(shiftedEnd);
         await onCellsChange(row.id, {
           [date.id]: next,
           [endProperty.id]:
@@ -111,83 +105,85 @@ export default function CalendarView({
     );
   return (
     <div>
-      <div className="db-toolbar">
-        <button className="db-button" onClick={() => navigate(-1)}>
-          ←
-        </button>
-        <strong>
-          {anchor.toLocaleDateString(undefined, {
-            month: "long",
-            year: "numeric",
-          })}
-        </strong>
-        <button className="db-button" onClick={() => navigate(1)}>
-          →
-        </button>
-        <button className="db-button" onClick={() => setAnchor(new Date())}>
-          Today
-        </button>
-        <select
-          aria-label="Calendar time range"
-          value={mode}
-          onChange={(e) => setMode(e.target.value)}
-        >
-          <option value="month">Month</option>
-          <option value="week">Week</option>
-        </select>
+      <div className="db-calendar-toolbar">
+        <strong>{anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</strong>
         <span className="db-muted">{date.name}</span>
+        <div className="db-calendar-controls">
+          <button type="button" className="db-button" onClick={() => navigate(-1)} aria-label={`Previous ${mode}`}>
+            <ChevronLeft size={15} />
+          </button>
+          <button type="button" className="db-button" onClick={() => setAnchor(new Date())}>Today</button>
+          <button type="button" className="db-button" onClick={() => navigate(1)} aria-label={`Next ${mode}`}>
+            <ChevronRight size={15} />
+          </button>
+          <select aria-label="Calendar time range" value={mode} onChange={(e) => setMode(e.target.value)}>
+            <option value="month">Month</option>
+            <option value="week">Week</option>
+          </select>
+        </div>
       </div>
-      <div className="db-calendar-grid">
-        {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-          <div key={d} className="db-day" style={{ minHeight: 30 }}>
-            {d}
+      <div className="db-calendar-scroll">
+        <div className="db-calendar-grid">
+          <div className="db-calendar-weekdays">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((name) => <span key={name}>{name}</span>)}
           </div>
-        ))}
-        {days.map((day) => {
-          const key = localDate(day);
-          return (
-            <div
-              key={key}
-              className="db-day"
-              style={{
-                opacity:
-                  mode === "month" && day.getMonth() !== anchor.getMonth()
-                    ? 0.5
-                    : 1,
-              }}
-              onDragOver={(e) => {
-                if (!readOnly) e.preventDefault();
-              }}
-              onDrop={(e) => drop(e, day)}
-            >
-              <div className="flex justify-between">
-                <span>{day.getDate()}</span>
-                {!readOnly && onNewRow && (
-                  <button
-                    aria-label={`New item on ${key}`}
-                    onClick={() => onNewRow({ [date.id]: key })}
-                  >
-                    +
-                  </button>
-                )}
+          {Array.from({ length: count / 7 }, (_, weekIndex) => {
+            const week = days.slice(weekIndex * 7, weekIndex * 7 + 7);
+            const keys = dayKeys.slice(weekIndex * 7, weekIndex * 7 + 7);
+            const weekStart = keys[0];
+            const weekEnd = keys[6];
+            const events = occurrences
+              .filter(({ period }) => period.end >= weekStart && period.start <= weekEnd)
+              .map((event) => ({
+                ...event,
+                start: event.period.start <= weekStart ? 0 : keys.indexOf(event.period.start),
+                end: event.period.end >= weekEnd ? 6 : keys.indexOf(event.period.end),
+              }))
+              .sort((a, b) => a.start - b.start || b.end - a.end);
+            const laneEnds = [];
+            for (const event of events) {
+              const nextLane = laneEnds.findIndex((end) => end < event.start);
+              event.lane = nextLane < 0 ? laneEnds.length : nextLane;
+              laneEnds[event.lane] = event.end;
+            }
+            return (
+              <div className="db-calendar-week" key={weekStart}>
+                {week.map((day, i) => {
+                  const key = keys[i];
+                  const today = key === localDate(new Date());
+                  return (
+                    <div key={key} style={{ gridColumn: i + 1 }}
+                      className={`db-day ${mode === "month" && day.getMonth() !== anchor.getMonth() ? "outside" : ""}`}
+                      onDragOver={(e) => { if (!readOnly) e.preventDefault(); }}
+                      onDrop={(e) => drop(e, day)}>
+                      <div className="db-calendar-date">
+                        {!readOnly && onNewRow && (
+                          <button type="button" aria-label={`New item on ${key}`}
+                            onClick={() => onNewRow({ [date.id]: key })}><Plus size={13} /></button>
+                        )}
+                        <time dateTime={key} aria-current={today ? "date" : undefined}>{day.getDate()}</time>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="db-calendar-lanes">
+                  {events.map(({ row, period, start, end, lane }) => {
+                    const title = rowTitle(row, properties);
+                    return (
+                      <button key={row.id + ":" + period.index} type="button" className="db-calendar-event"
+                        style={{ gridColumn: `${start + 1} / ${end + 2}`, gridRow: lane + 1 }}
+                        draggable={!period.index && !readOnly && row.access?.canEdit !== false}
+                        onDragStart={(e) => e.dataTransfer.setData("text/row", row.id)}
+                        onClick={() => onRowClick(row)} title={title}>
+                        {!!period.index && <span aria-label="Recurring occurrence">↻ </span>}{title}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              {entries.get(key).map(({row,period}) => (
-                  <button
-                    key={row.id + ":" + period.index}
-                    className="db-calendar-event"
-                    draggable={!period.index && !readOnly && row.access?.canEdit !== false}
-                    onDragStart={(e) =>
-                      e.dataTransfer.setData("text/row", row.id)
-                    }
-                    onClick={() => onRowClick(row)}
-                    title={rowTitle(row, properties)}
-                  >
-                    {!!period.index && <span aria-label="Recurring occurrence">↻ </span>}{rowTitle(row, properties)}
-                  </button>
-                ))}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
       {rows.some((r) => !dateStart(r.cells?.[date.id])) && (
         <div className="py-3">

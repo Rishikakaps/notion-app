@@ -174,7 +174,7 @@ const Sidebar = () => {
 
   const [isDark, setIsDark] = useState(() => {
     const saved = localStorage.getItem("theme");
-    return saved ? saved === "dark" : true;
+    return saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
   const [mobileOpen,setMobileOpen]=useState(false);
   useEffect(()=>setMobileOpen(false),[location.pathname]);

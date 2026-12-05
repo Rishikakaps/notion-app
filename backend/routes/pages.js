@@ -9,6 +9,7 @@ const {
 } = require("../middleware/access");
 const { safeUrl } = require("../utils/sanitize");
 const { snapshotPage } = require("./versions");
+const { createDashboardStarter } = require("../services/dashboardStarter");
 const router = express.Router();
 const db = getDb();
 const parse = (s) => {
@@ -68,9 +69,12 @@ router.post("/", (req, res) => {
     type = "page",
     parent_id = null,
     icon = null,
+    template,
   } = req.body;
   if (typeof title !== "string" || !["page", "database"].includes(type))
     return res.status(400).json({ error: "Invalid page" });
+  if (template !== undefined && (template !== "dashboard" || type !== "page"))
+    return res.status(400).json({ error: "Invalid page template" });
   if (parent_id && !getAccess(db, req.user.id, parent_id).canEdit)
     return res.status(403).json({ error: "Cannot create a page here" });
   if (
@@ -81,22 +85,28 @@ router.post("/", (req, res) => {
     return res
       .status(400)
       .json({ error: "Create database items through the database New action" });
-  const id = uuid();
-  db.transaction(() => {
+  const insertPage = (name, pageType, parent, pageIcon) => {
+    const pageId = uuid();
     db.prepare(
       "INSERT INTO pages(id,title,type,parent_id,owner_id,icon)VALUES(?,?,?,?,?,?)",
-    ).run(id, title.trim() || "Untitled", type, parent_id, req.user.id, icon);
-    if (type === "database") {
+    ).run(pageId, name, pageType, parent, req.user.id, pageIcon);
+    if (pageType === "database") {
       db.prepare(
         "INSERT INTO db_properties(id,database_id,name,type,config,position,is_title)VALUES(?,?,'Name','text','{}',0,1)",
-      ).run(uuid(), id);
+      ).run(uuid(), pageId);
       db.prepare(
         "INSERT INTO database_sources(id,page_id,name)VALUES(?,?,?)",
-      ).run(id, id, title);
+      ).run(pageId, pageId, name);
       db.prepare(
         "INSERT INTO container_sources(container_id,source_id)VALUES(?,?)",
-      ).run(id, id);
+      ).run(pageId, pageId);
     }
+    return pageId;
+  };
+  const id = db.transaction(() => {
+    const pageId = insertPage(title.trim() || "Untitled", type, parent_id, icon);
+    if (template === "dashboard") createDashboardStarter(db, pageId);
+    return pageId;
   })();
   res
     .status(201)

@@ -27,6 +27,7 @@ const ALLOWED_BLOCKS = new Set([
   "subpage",
   "columns",
   "inline_database",
+  "focus_timer",
   "table",
   "quote",
   "callout",

@@ -82,3 +82,9 @@ npm run build --prefix frontend
 ```
 
 Tests use temporary synthetic databases and mocked Google clients. They cover access boundaries, canonical page/row identity, reciprocal relations, rollups/formulas, filters/sorts/pagination, view independence, templates/forms, import/export round trips, OAuth state/encryption, date publishing and editor save-queue failures.
+
+## Build a dashboard
+
+From Home, select **Create dashboard** to open a full-width page with three empty columns. To arrange any existing page, select **Add block → Columns**. Use **Layout** to adjust the proportions, drag the handles to resize, or use the arrow keys on a focused handle. Each column accepts ordinary blocks. **Simple table** stores text in the page. **Database view** creates a database or embeds an existing one with its own view settings. New databases created in the dashboard inherit its sharing permissions. Existing databases retain their own permissions.
+
+The page icon picker uses the fully qualified entries and components from [Unicode Emoji 17.0](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt). Its [license](frontend/public/UNICODE-LICENSE.txt) is included in the app distribution. Emoji rendering depends on your device.

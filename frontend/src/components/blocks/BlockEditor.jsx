@@ -55,6 +55,7 @@ function SortableBlock({
   onTurnInto,
   onColor,
   onDuplicate,
+  onInsertBelow,
   onTableTrigger,
   focus,
   dragging,
@@ -81,10 +82,10 @@ function SortableBlock({
         transition,
         opacity: isDragging ? 0.2 : 1,
       }}
-      className={`group relative flex scroll-mt-24 items-start gap-1 rounded py-1 ${colorClasses(block.color)}`}
+      className={`group relative flex scroll-mt-24 items-start gap-1 rounded py-1 workspace-editor-block ${colorClasses(block.color)}`}
     >
       {canEdit && (
-        <div className="relative mt-1 shrink-0">
+        <div className="relative mt-1 shrink-0 workspace-editor-handle">
           <button
             type="button"
             {...attributes}
@@ -102,6 +103,7 @@ function SortableBlock({
               onTurnInto={(type) => onTurnInto(block.id, type)}
               onColor={(color) => onColor(block.id, color)}
               onDuplicate={() => onDuplicate(block.id)}
+              onInsertBelow={(type) => onInsertBelow(type, block.id)}
               onDelete={() => onDelete(block.id)}
               onClose={() => setMenu(false)}
             />
@@ -599,6 +601,7 @@ export default function BlockEditor({
                 onTurnInto={turn}
                 onColor={color}
                 onDuplicate={duplicate}
+                onInsertBelow={create}
                 onTableTrigger={tableTrigger}
                 focus={block.id === focus}
                 dragging={!!activeId}

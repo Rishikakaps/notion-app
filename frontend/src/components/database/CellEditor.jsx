@@ -15,9 +15,11 @@ export default function CellEditor({
   onChange,
   readOnly = false,
   disabled = false,
+  compactDate = false,
   error: formulaError,
 }) {
   const cancelBlur = useRef(false);
+  const dateDialog = useRef(null);
   const [local, setLocal] = useState(value ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -397,6 +399,25 @@ export default function CellEditor({
         }}
       />
     );
+  if (compactDate && property.type === "date" && !locked) {
+    return (
+      <div className="db-cell">
+        <button type="button" className="db-cell-date"
+          aria-label={`Edit ${property.name}: ${empty ? "empty" : prettyValue(value, property)}`}
+          onClick={() => dateDialog.current?.showModal()}>
+          {empty ? "—" : prettyValue(value, property)}
+        </button>
+        <dialog ref={dateDialog} className="db-date-dialog" aria-label={`Edit ${property.name}`}>
+          <header>
+            <strong>{property.name}</strong>
+            <button type="button" className="db-button" onClick={() => dateDialog.current.close()}>Done</button>
+          </header>
+          {control}
+          {error && <p role="alert" className="db-row-error">{error}</p>}
+        </dialog>
+      </div>
+    );
+  }
   return (
     <div>
       <div className={`db-cell ${saving ? "opacity-50" : ""}`}>{control}</div>
