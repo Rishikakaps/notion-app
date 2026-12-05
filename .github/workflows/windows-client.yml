@@ -40,13 +40,24 @@ jobs:
           if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
           $executable = 'C:\workspace-client-smoke\Personal Workspace.exe'
           if (!(Test-Path $executable)) { throw 'Installed executable is missing' }
+          $settings = Join-Path $env:LOCALAPPDATA 'Personal Workspace'
+          New-Item -ItemType Directory -Path $settings -Force | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path $settings 'workspace-url.txt'), 'http://127.0.0.1:18423')
+          $webLog = Join-Path $env:RUNNER_TEMP 'workspace-windows-http.log'
+          $server = Start-Process python -ArgumentList '-u','-m','http.server','18423','--bind','127.0.0.1' -RedirectStandardError $webLog -PassThru
           $app = Start-Process $executable -PassThru
           try {
-            Start-Sleep -Seconds 4
-            $app.Refresh()
-            if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw 'App window did not open' }
+            for ($i = 0; $i -lt 20; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw 'App exited before displaying the workspace' }
+              if ($app.MainWindowHandle -ne 0 -and (Select-String -Quiet -Path $webLog -Pattern 'GET / HTTP')) { exit 0 }
+            }
+            Get-Content $webLog
+            throw 'The app did not connect to the test workspace'
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
+            if (!$server.HasExited) { Stop-Process -Id $server.Id }
           }
       - uses: actions/upload-artifact@v4
         with:
