@@ -19,6 +19,37 @@ function conflictingEdit() {
   return error;
 }
 
+// A columns block groups child blocks for storage. Independent edits to its
+// children can merge as long as the column identities and order are stable.
+function mergeColumns(old, ours, theirs) {
+  const versions = [old, ours, theirs];
+  if (!versions.every((block) => block?.type === "columns" && Array.isArray(block.content?.columns)))
+    throw conflictingEdit();
+  const shapes = versions.map((block) => {
+    const { columns, ...rest } = block.content;
+    return {
+      block: { ...editableBlock(block), content: rest },
+      columns: columns.map(({ blocks, ...column }) => column),
+    };
+  });
+  const fingerprints = shapes.map((shape) => JSON.stringify(shape));
+  const shape = fingerprints[0] === fingerprints[1] ? shapes[2]
+    : fingerprints[0] === fingerprints[2] || fingerprints[1] === fingerprints[2] ? shapes[1]
+    : null;
+  const ids = shapes.map((version) => JSON.stringify(version.columns.map((column) => column.id)));
+  if (!shape || ids.some((value) => value !== ids[0])) throw conflictingEdit();
+  const seen = new Set();
+  const columns = shape.columns.map((column, i) => {
+    const blocks = mergeDocuments(...versions.map((version) => version.content.columns[i].blocks || []));
+    for (const block of blocks) {
+      if (seen.has(block.id)) throw conflictingEdit();
+      seen.add(block.id);
+    }
+    return { ...column, blocks };
+  });
+  return { ...theirs, ...shape.block, content: { ...shape.block.content, columns } };
+}
+
 export function mergeDocuments(base, local, remote) {
   const serialize = (block) => block ? JSON.stringify(editableBlock(block)) : null;
   const index = (blocks) => new Map(blocks.map((block) => [block.id, block]));
@@ -33,7 +64,7 @@ export function mergeDocuments(base, local, remote) {
       if (theirs) chosen.set(id, theirs);
     } else if (serialize(old) === serialize(theirs) || serialize(ours) === serialize(theirs)) {
       if (ours) chosen.set(id, ours);
-    } else throw conflictingEdit();
+    } else chosen.set(id, mergeColumns(old, ours, theirs));
   }
 
   const order = (blocks) => blocks.map((block) => block.id).filter((id) => chosen.has(id));

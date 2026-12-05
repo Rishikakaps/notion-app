@@ -195,13 +195,17 @@ export default function CellEditor({
       typeof local === "object" && local
         ? local
         : { start: local || "", end: null };
-    const update = (key, val) => setLocal({ ...data, [key]: val || null });
+    const inputValue = (date) => (date || "").slice(0, data.includeTime ? 16 : 10);
+    const update = (key, val) => {
+      const offset = data.includeTime ? (data[key] || "").match(/(?:Z|[+-]\d{2}:\d{2})$/)?.[0] || "" : "";
+      setLocal({ ...data, [key]: val ? val + offset : null });
+    };
     control = (
       <div className="space-y-1 w-full">
         <input
           aria-label={`${property.name} start`}
           type={data.includeTime ? "datetime-local" : "date"}
-          value={(data.start || "").replace(/Z$/, "")}
+          value={inputValue(data.start)}
           disabled={saving}
           onChange={(e) => update("start", e.target.value)}
           onBlur={() => commit(data.start ? data : null)}
@@ -210,7 +214,7 @@ export default function CellEditor({
           <input
             aria-label={`${property.name} end`}
             type={data.includeTime ? "datetime-local" : "date"}
-            value={(data.end || "").replace(/Z$/, "")}
+            value={inputValue(data.end)}
             disabled={saving}
             onChange={(e) => update("end", e.target.value)}
             onBlur={() => commit(data.start ? data : null)}

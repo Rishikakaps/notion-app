@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDocumentSaveQueue } from "../src/components/blocks/documentSaveQueue.js";
+import { createDocumentSaveQueue, mergeDocuments } from "../src/components/blocks/documentSaveQueue.js";
 const block = (text) => [{ id: "a", type: "text", content: text }];
 const deferred = () => {
   let resolve;
@@ -194,4 +194,22 @@ test("live refresh applies clean remote changes and leaves a dirty local draft a
   delayed.resolve({ data: block("New remote"), revision: 7 });
   await sync;
   assert.deepEqual(visible, block("Local draft"));
+});
+
+test("changes in separate dashboard columns merge without overwriting each other", () => {
+  const dashboard = (left, right) => [{
+    id: "layout",
+    type: "columns",
+    content: {
+      columns: [
+        { id: "left", width: 1, blocks: [{ id: "a", type: "text", content: left }] },
+        { id: "right", width: 3, blocks: [{ id: "b", type: "text", content: right }] },
+      ],
+    },
+  }];
+  const initial = dashboard("old left", "old right");
+  const result = mergeDocuments(initial, dashboard("new left", "old right"), dashboard("old left", "new right"));
+  assert.deepEqual(result[0].content.columns, dashboard("new left", "new right")[0].content.columns);
+  assert.throws(() => mergeDocuments(initial, dashboard("first", "old right"), dashboard("second", "old right")),
+    (error) => error.response.status === 409);
 });
