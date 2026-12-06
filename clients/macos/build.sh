@@ -11,7 +11,7 @@ for arch in arm64 x86_64; do
   minimum=12.0
   if [[ "$arch" == x86_64 ]]; then minimum=14.0; fi
   xcrun swiftc -O -target "$arch-apple-macosx$minimum" \
-    -module-cache-path "$work/swift-cache-$arch" "$here/main.swift" -o "$work/workspace-$arch"
+    -module-cache-path "$work/swift-cache-$arch" "$here/main.swift" "$here/TouchIDSignIn.swift" -o "$work/workspace-$arch"
 done
 xcrun lipo -create "$work/workspace-arm64" "$work/workspace-x86_64" -output "$app/Contents/MacOS/Personal Workspace"
 icons="$work/Workspace.iconset"
@@ -48,7 +48,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+sign_args=(--force --sign "${WORKSPACE_MACOS_SIGN_IDENTITY:--}")
+if [[ -n "${WORKSPACE_MACOS_PROVISIONING_PROFILE:-}" ]]; then
+  cp "$WORKSPACE_MACOS_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
+fi
+if [[ -n "${WORKSPACE_MACOS_ENTITLEMENTS:-}" ]]; then
+  sign_args+=(--entitlements "$WORKSPACE_MACOS_ENTITLEMENTS")
+fi
+codesign "${sign_args[@]}" "$app"
 codesign --verify --strict "$app"
 mkdir "$work/disk"
 mv "$app" "$work/disk/"

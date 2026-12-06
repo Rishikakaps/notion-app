@@ -7,6 +7,8 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     private let address = NSTextField()
     private let status = NSTextField(labelWithString: "")
     private let web = WKWebView()
+    private let touchID = TouchIDSignIn()
+    private var biometricTask: Task<Void, Never>?
     private let fallback = "http://127.0.0.1:4120"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -26,11 +28,25 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         address.action = #selector(connect)
         address.setContentHuggingPriority(.defaultLow, for: .horizontal)
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let touchIDMenu = NSMenu()
+        for (title, action) in [("Sign in with Touch ID", #selector(signInWithTouchID)),
+                                ("Enable Touch ID…", #selector(enableTouchID))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            touchIDMenu.addItem(item)
+        }
+        let touchIDSelector = NSPopUpButton()
+        touchIDSelector.menu = touchIDMenu
+        touchIDSelector.pullsDown = true
+        let titleItem = NSMenuItem(title: "Touch ID", action: nil, keyEquivalent: "")
+        touchIDMenu.insertItem(titleItem, at: 0)
+        touchIDSelector.isHidden = !touchID.available
         let toolbar = NSStackView(views: [
             button("Back", #selector(goBack)),
             button("Reload", #selector(reload)),
             address,
             button("Connect", #selector(connect)),
+            touchIDSelector,
             button("Open in Browser", #selector(openInBrowser))
         ])
         toolbar.spacing = 8
@@ -100,6 +116,72 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         UserDefaults.standard.set(address.stringValue, forKey: "workspaceOrigin")
         status.stringValue = "Connecting…"
         web.load(URLRequest(url: target))
+    }
+
+    private func localBiometricOrigin() -> URL? {
+        guard let origin, let host = origin.host,
+              ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host),
+              biometricTask == nil else { return nil }
+        return origin
+    }
+
+    @objc private func enableTouchID() {
+        guard let origin = localBiometricOrigin() else {
+            status.stringValue = "Touch ID is available for a local workspace on this Mac."
+            return
+        }
+        let dialog = NSAlert()
+        dialog.messageText = "Enable Touch ID for Personal Workspace"
+        dialog.informativeText = "Confirm your local workspace account to link this Mac."
+        dialog.addButton(withTitle: "Enable Touch ID")
+        dialog.addButton(withTitle: "Cancel")
+        let username = NSTextField()
+        username.placeholderString = "Username"
+        username.setAccessibilityLabel("Workspace username")
+        let password = NSSecureTextField()
+        password.placeholderString = "Workspace password"
+        password.setAccessibilityLabel("Workspace password")
+        let fields = NSStackView(views: [username, password])
+        fields.orientation = .vertical
+        for field in [username, password] { field.widthAnchor.constraint(equalToConstant: 270).isActive = true }
+        dialog.accessoryView = fields
+        dialog.window.initialFirstResponder = username
+        guard dialog.runModal() == .alertFirstButtonReturn,
+              !username.stringValue.isEmpty, !password.stringValue.isEmpty else { return }
+        let credentials = (username.stringValue, password.stringValue)
+        password.stringValue = ""
+        biometricTask = Task {
+            defer { biometricTask = nil }
+            do {
+                try await touchID.enroll(at: origin, username: credentials.0, password: credentials.1)
+                status.stringValue = "Touch ID is enabled for this workspace."
+            } catch {
+                status.stringValue = error.localizedDescription
+            }
+        }
+    }
+
+    @objc private func signInWithTouchID() {
+        guard let origin = localBiometricOrigin() else {
+            status.stringValue = "Touch ID is available for a local workspace on this Mac."
+            return
+        }
+        biometricTask = Task {
+            defer { biometricTask = nil }
+            do {
+                let cookies = try await touchID.cookies(at: origin)
+                guard sameWorkspace(origin) else { return }
+                // Discard the old page session before loading the new HttpOnly cookie.
+                _ = try? await web.evaluateJavaScript("localStorage.removeItem('notion_token')")
+                for cookie in cookies {
+                    await web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+                }
+                guard sameWorkspace(origin) else { return }
+                web.load(URLRequest(url: origin))
+            } catch {
+                status.stringValue = error.localizedDescription
+            }
+        }
     }
 
     @objc private func goBack() { web.goBack() }

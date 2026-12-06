@@ -25,7 +25,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       clearOfflineWorkspace();
       localStorage.removeItem("notion_token");
-      if (!window.location.pathname.startsWith("/public/"))
+      if (window.location.pathname !== "/login" && !window.location.pathname.startsWith("/public/"))
         window.location.href = "/login";
     }
     return Promise.reject(error);

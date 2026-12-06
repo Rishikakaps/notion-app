@@ -1,3 +1,4 @@
+import LocalSignInSettings from "../components/shared/LocalSignInSettings";
 import InstallWorkspace from "../components/shared/InstallWorkspace";
 import { offlineEnabled, setOfflineWorkspace } from "../utils/offlineWorkspace.js";
 import React, { useEffect, useState } from "react";
@@ -238,6 +239,7 @@ export default function SettingsPage() {
             </button>
           </form>
         </section>
+        <LocalSignInSettings />
       </main>
     </div>
   );
