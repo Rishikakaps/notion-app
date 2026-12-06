@@ -176,9 +176,12 @@ async function startServer() {
   const db = getDb();
   require("./db/seed").runSeed(db);
   const app = createApp();
-  const server = app.listen(Number(process.env.PORT) || 3001, () =>
-    console.log("Personal workspace backend is ready"),
-  );
+  const port = Number(process.env.PORT) || 3001;
+  const ready = () => console.log("Personal workspace backend is ready");
+  const localSignIn = process.env.WORKSPACE_LOCAL_SIGN_IN === "true";
+  const localAddress = localSignIn && new URL(process.env.PUBLIC_APP_URL).hostname === "[::1]"
+    ? "::1" : "127.0.0.1";
+  const server = localSignIn ? app.listen(port, localAddress, ready) : app.listen(port, ready);
   const runJobs = () => {
     try { require("./services/jobs").runJobs(db); }
     catch (error) { console.error("Workspace scheduler:", error.message); }

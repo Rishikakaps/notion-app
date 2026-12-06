@@ -1,6 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const { quickSignInRouter } = require("./quickSignIn");
 const { getDb } = require("../db/connection");
 const { authenticateToken } = require("../middleware/auth");
 const router = express.Router(),
@@ -12,7 +13,7 @@ const cookieOptions = {
   secure: process.env.COOKIE_SECURE === "true",
   path: "/",
 };
-router.post("/login", (req, res) => {
+function permitAttempt(req, res, next) {
   const key = req.ip;
   const now = Date.now();
   for (const [k, v] of attempts) if (v.until < now) attempts.delete(k);
@@ -21,6 +22,29 @@ router.post("/login", (req, res) => {
     return res
       .status(429)
       .json({ error: "Too many login attempts. Try again in 15 minutes." });
+  next();
+}
+function verifyPassword(req, user, password) {
+  const key = req.ip;
+  const prior = attempts.get(key);
+  const now = Date.now();
+  if (user && bcrypt.compareSync(password, user.password_hash)) {
+    attempts.delete(key);
+    return true;
+  }
+  attempts.set(key, { count: (prior?.count || 0) + 1, until: prior?.until || now + 900000 });
+  return false;
+}
+function issueSession(res, user) {
+  const token = jwt.sign(
+    { id: user.id, username: user.username, version: user.auth_version },
+    process.env.JWT_SECRET,
+    { expiresIn: "7d" },
+  );
+  res.cookie("notion_session", token, { ...cookieOptions, maxAge: 7 * 86400000 });
+  res.json({ data: { token, user: { id: user.id, username: user.username } } });
+}
+router.post("/login", permitAttempt, (req, res) => {
   const { username, password } = req.body;
   if (
     typeof username !== "string" ||
@@ -29,25 +53,13 @@ router.post("/login", (req, res) => {
   )
     return res.status(400).json({ error: "Username and password required" });
   const user = db.prepare("SELECT * FROM users WHERE username=?").get(username);
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
-    attempts.set(key, {
-      count: (prior?.count || 0) + 1,
-      until: prior?.until || now + 900000,
-    });
+  if (!verifyPassword(req, user, password))
     return res.status(401).json({ error: "Invalid credentials" });
-  }
-  attempts.delete(key);
-  const token = jwt.sign(
-    { id: user.id, username: user.username, version: user.auth_version },
-    process.env.JWT_SECRET,
-    { expiresIn: "7d" },
-  );
-  res.cookie("notion_session", token, {
-    ...cookieOptions,
-    maxAge: 7 * 86400000,
-  });
-  res.json({ data: { token, user: { id: user.id, username: user.username } } });
+  issueSession(res, user);
 });
+router.use("/quick-sign-in", quickSignInRouter(db, {
+  authenticateToken, permitAttempt, verifyPassword, issueSession,
+}));
 router.get("/me", authenticateToken, (req, res) =>
   res.json({ data: req.user }),
 );

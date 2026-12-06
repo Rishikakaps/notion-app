@@ -1,28 +1,41 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "../context/ToastContext";
+import api from "../utils/api";
 
 const LoginPage = () => {
-  const { login } = useAuth();
+  const { login, loginWithPIN } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [allowPIN, setAllowPIN] = useState(false);
+  const [pinMode, setPINMode] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get("/auth/quick-sign-in").then(({ data }) => {
+      if (active) setAllowPIN(data.data.enabled);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError("");
 
-    const success = await login(username, password);
+    const { success, error: signInError } = pinMode
+      ? await loginWithPIN(username, password)
+      : { success: await login(username, password), error: "Invalid username or password" };
     if (success) {
       navigate("/home");
     } else {
-      setError("Invalid username or password");
-      showToast("Invalid username or password", "error");
+      setError(signInError);
+      showToast(signInError, "error");
     }
     setLoading(false);
   };
@@ -60,11 +73,15 @@ const LoginPage = () => {
               htmlFor="password"
               className="block text-sm font-medium text-gray-700 mb-2"
             >
-              Password
+              {pinMode ? "Four-digit PIN" : "Password"}
             </label>
             <input
               id="password"
               type="password"
+              autoComplete={pinMode ? "off" : "current-password"}
+              inputMode={pinMode ? "numeric" : undefined}
+              pattern={pinMode ? "[0-9]{4}" : undefined}
+              maxLength={pinMode ? 4 : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -82,6 +99,20 @@ const LoginPage = () => {
             </button>
           </div>
         </form>
+        {allowPIN && (
+          <button
+            type="button"
+            className="block mx-auto text-sm text-indigo-700 underline"
+            disabled={loading}
+            onClick={() => {
+              setPassword("");
+              setError("");
+              setPINMode(!pinMode);
+            }}
+          >
+            {pinMode ? "Use password" : "Use four-digit PIN"}
+          </button>
+        )}
         <p className="text-center text-sm text-gray-500">
           Use the account configured by your workspace owner.
         </p>

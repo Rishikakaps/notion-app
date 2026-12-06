@@ -11,6 +11,21 @@ function runSchema(db) {
     );
   `);
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS local_sign_in_pins (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      pin_hash TEXT NOT NULL,
+      auth_version INTEGER NOT NULL,
+      failures INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS local_biometric_devices (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT UNIQUE NOT NULL,
+      auth_version INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+  `);
+
   // Pages table
   db.exec(`
     CREATE TABLE IF NOT EXISTS pages (

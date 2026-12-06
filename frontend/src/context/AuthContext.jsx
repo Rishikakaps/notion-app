@@ -15,11 +15,6 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem("notion_token");
-    if (!token) {
-      setLoading(false);
-      return;
-    }
     api
       .get("/auth/me")
       .then((res) => setUser(res.data.data))
@@ -30,18 +25,25 @@ export const AuthProvider = ({ children }) => {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (username, password) => {
+  const signIn = async (route, credentials) => {
     try {
-      const res = await api.post("/auth/login", { username, password });
+      const res = await api.post(route, credentials);
       const { token, user } = res.data.data;
       clearOfflineWorkspace();
       localStorage.setItem("notion_token", token);
       setUser(user);
-      return true;
-    } catch {
-      return false;
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.error || "Could not sign in to the workspace.",
+      };
     }
   };
+  const login = async (username, password) =>
+    (await signIn("/auth/login", { username, password })).success;
+  const loginWithPIN = (username, pin) =>
+    signIn("/auth/quick-sign-in/pin/login", { username, pin });
 
   useEffect(() => {
     if (!user) return;
@@ -66,7 +68,7 @@ export const AuthProvider = ({ children }) => {
 
   // Don't block the whole app — just pass loading down
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, login, loginWithPIN, logout, loading }}>
       {loading ? (
         <div className="min-h-screen flex items-center justify-center bg-white dark:bg-gray-950">
           <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
