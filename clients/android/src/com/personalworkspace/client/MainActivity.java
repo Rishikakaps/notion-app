@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
@@ -22,6 +23,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -50,17 +52,40 @@ public final class MainActivity extends Activity {
         }
 
         LinearLayout actions = new LinearLayout(this);
-        actions.addView(button("Server", v -> connection.setVisibility(
-            connection.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
-        actions.addView(button("Reload", v -> {
-            if (origin != null) {
-                if (workspace.getUrl() == null) connect();
-                else workspace.reload();
-            }
-        }));
-        actions.addView(button("Open in browser", v -> {
-            if (origin != null) openExternal(workspace.getUrl() == null ? origin.toString() : workspace.getUrl());
-        }));
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("Personal Workspace");
+        title.setTextSize(16);
+        int titlePad = Math.round(12 * getResources().getDisplayMetrics().density);
+        title.setPadding(titlePad, 0, 0, 0);
+        actions.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Button menu = button("⋮", anchor -> {
+            PopupMenu popup = new PopupMenu(this, anchor);
+            popup.getMenu().add(0, 1, 0, "Server settings");
+            popup.getMenu().add(0, 2, 1, "Reload");
+            popup.getMenu().add(0, 3, 2, "Open in browser");
+            popup.setOnMenuItemClickListener(item -> {
+                switch (item.getItemId()) {
+                    case 1:
+                        connection.setVisibility(connection.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                        return true;
+                    case 2:
+                        if (origin != null) {
+                            if (workspace.getUrl() == null) connect();
+                            else workspace.reload();
+                        }
+                        return true;
+                    case 3:
+                        if (origin != null) openExternal(workspace.getUrl() == null ? origin.toString() : workspace.getUrl());
+                        return true;
+                    default:
+                        return false;
+                }
+            });
+            popup.show();
+        });
+        menu.setContentDescription("Workspace menu");
+        actions.addView(menu, new LinearLayout.LayoutParams(Math.round(48 * getResources().getDisplayMetrics().density), -2));
         root.addView(actions);
 
         connection = new LinearLayout(this);

@@ -29,9 +29,10 @@ namespace PersonalWorkspace
         readonly Label status = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(12, 4, 12, 4) };
         readonly Button back = new Button { Text = "Back", AutoSize = true, Enabled = false };
         readonly Button reload = new Button { Text = "Reload", AutoSize = true, Enabled = false };
-        readonly Button browser = new Button { Text = "Open in browser", AutoSize = true, Enabled = false };
+        bool browserAvailable;
         readonly Button connect = new Button { Text = "Connect", AutoSize = true, Enabled = false };
         Uri workspace;
+        TableLayoutPanel connection;
 
         string AddressFile => Path.Combine(dataFolder, "workspace-url.txt");
 
@@ -43,24 +44,37 @@ namespace PersonalWorkspace
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            var toolbar = new TableLayoutPanel {
+            var menu = new MenuStrip();
+            var workspaceMenu = new ToolStripMenuItem("Workspace");
+            workspaceMenu.DropDownItems.Add("Server settings…", null, (_, __) => {
+                connection.Visible = !connection.Visible;
+                if (connection.Visible) address.Focus();
+            });
+            workspaceMenu.DropDownItems.Add("Reload", null, (_, __) => {
+                if (reload.Enabled) view.Reload();
+            });
+            workspaceMenu.DropDownItems.Add("Go back", null, (_, __) => {
+                if (view.CanGoBack) view.GoBack();
+            });
+            workspaceMenu.DropDownItems.Add("Open in browser", null, (_, __) => {
+                if (browserAvailable) OpenExternal(workspace?.AbsoluteUri ?? "https://developer.microsoft.com/microsoft-edge/webview2/");
+            });
+            menu.Items.Add(workspaceMenu);
+            MainMenuStrip = menu;
+
+            connection = new TableLayoutPanel {
                 Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8),
-                ColumnCount = 5, RowCount = 1
+                ColumnCount = 2, RowCount = 1
             };
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            toolbar.Controls.Add(back, 0, 0);
-            toolbar.Controls.Add(reload, 1, 0);
-            toolbar.Controls.Add(address, 2, 0);
-            toolbar.Controls.Add(connect, 3, 0);
-            toolbar.Controls.Add(browser, 4, 0);
+            connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            connection.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            connection.Controls.Add(address, 0, 0);
+            connection.Controls.Add(connect, 1, 0);
             address.AccessibleName = "Workspace address";
             Controls.Add(view);
             Controls.Add(status);
-            Controls.Add(toolbar);
+            Controls.Add(connection);
+            Controls.Add(menu);
             status.Text = "Enter the HTTPS address of your shared workspace.";
             connect.Click += (_, __) => Connect(address.Text);
             address.KeyDown += (_, e) => {
@@ -71,7 +85,6 @@ namespace PersonalWorkspace
             };
             back.Click += (_, __) => { if (view.CanGoBack) view.GoBack(); };
             reload.Click += (_, __) => view.Reload();
-            browser.Click += (_, __) => OpenExternal(workspace?.AbsoluteUri ?? "https://developer.microsoft.com/microsoft-edge/webview2/");
             Shown += async (_, __) => {
                 try {
                     Directory.CreateDirectory(dataFolder);
@@ -88,8 +101,7 @@ namespace PersonalWorkspace
                     }
                 } catch (WebView2RuntimeNotFoundException) {
                     status.Text = "Install the Microsoft Edge WebView2 Runtime, then reopen this app.";
-                    browser.Text = "Get WebView2";
-                    browser.Enabled = true;
+                    browserAvailable = true;
                 } catch (Exception) {
                     status.Text = "The app could not start its browser. Try reopening it.";
                 }
@@ -135,7 +147,8 @@ namespace PersonalWorkspace
                 status.Text = "The workspace address could not be saved.";
                 return;
             }
-            view.Visible = reload.Enabled = browser.Enabled = true;
+            connection.Hide();
+            view.Visible = reload.Enabled = browserAvailable = true;
             status.Text = "Connecting…";
             view.CoreWebView2.Navigate(origin.AbsoluteUri);
         }

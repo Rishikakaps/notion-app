@@ -15,7 +15,7 @@ entries = {
     "share/icons/hicolor/192x192/apps/com.personalworkspace.client.png": (root / "frontend/public/workspace-192.png", 0o644),
 }
 control = """Package: personal-workspace-client
-Version: 1.0.0
+Version: 1.1.0
 Section: office
 Priority: optional
 Architecture: all

@@ -73,23 +73,31 @@ class Workspace(Gtk.Application):
         self.web.connect("load-failed", self.load_failed)
         context.connect("download-started", self.download_started)
 
-        bar = Gtk.Box(spacing=7, margin=9)
-        layout.pack_start(bar, False, False, 0)
+        menu = Gtk.MenuBar()
+        workspace_menu = Gtk.MenuItem(label="Workspace")
+        workspace_actions = Gtk.Menu()
+        workspace_menu.set_submenu(workspace_actions)
+        for label, action in (
+            ("Server settings…", self.toggle_settings),
+            ("Go back", lambda _: self.web.go_back()),
+            ("Reload", self.reload),
+            ("Open in Browser", lambda _: open_external(self.web.get_uri() or self.origin or "")),
+        ):
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", action)
+            workspace_actions.append(item)
+        menu.append(workspace_menu)
+        layout.pack_start(menu, False, False, 0)
+
+        self.connection_bar = Gtk.Box(spacing=7, margin=9)
+        layout.pack_start(self.connection_bar, False, False, 0)
         self.address = Gtk.Entry(placeholder_text="https://your-workspace.example")
         self.address.get_accessible().set_name("Workspace address")
         self.address.connect("activate", self.connect_workspace)
-        for label, action in (("Back", lambda _: self.web.go_back()), ("Reload", self.reload)):
-            button = Gtk.Button(label=label)
-            button.connect("clicked", action)
-            bar.pack_start(button, False, False, 0)
-        bar.pack_start(self.address, True, True, 0)
-        for label, action in (
-            ("Connect", self.connect_workspace),
-            ("Open in Browser", lambda _: open_external(self.web.get_uri() or self.origin or "")),
-        ):
-            button = Gtk.Button(label=label)
-            button.connect("clicked", action)
-            bar.pack_start(button, False, False, 0)
+        self.connection_bar.pack_start(self.address, True, True, 0)
+        connect = Gtk.Button(label="Connect")
+        connect.connect("clicked", self.connect_workspace)
+        self.connection_bar.pack_start(connect, False, False, 0)
 
         self.status = Gtk.Label(label="Enter the HTTPS address of your shared workspace.", xalign=0, margin=9)
         layout.pack_start(self.status, False, False, 0)
@@ -105,6 +113,12 @@ class Workspace(Gtk.Application):
     def show_status(self, text):
         self.status.set_text(text)
         self.status.set_visible(bool(text))
+
+    def toggle_settings(self, *_):
+        editing = not self.connection_bar.get_visible()
+        self.connection_bar.set_visible(editing)
+        if editing:
+            self.address.grab_focus()
 
     def connect_workspace(self, *_):
         origin = workspace_origin(self.address.get_text())
@@ -127,6 +141,7 @@ class Workspace(Gtk.Application):
 
         self.origin = origin
         self.address.set_text(origin)
+        self.connection_bar.hide()
         self.show_status("Connecting…")
         self.web.load_uri(origin + "/")
 

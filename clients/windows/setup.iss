@@ -1,7 +1,7 @@
 [Setup]
 AppId={{990B2AB6-4D0F-410F-9ACC-FF715C966197}
 AppName=Personal Workspace
-AppVersion=1.0.0
+AppVersion=1.1.0
 DefaultDirName={localappdata}\Programs\Personal Workspace
 DefaultGroupName=Personal Workspace
 PrivilegesRequired=lowest

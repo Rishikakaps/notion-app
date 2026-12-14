@@ -4,10 +4,12 @@ import WebKit
 final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private var origin: URL?
     private var window: NSWindow!
-    private let address = NSTextField()
     private let status = NSTextField(labelWithString: "")
     private let web = WKWebView()
     private let fallback = "http://127.0.0.1:4120"
+    private var statusHeight: NSLayoutConstraint?
+    private var localServer: Process?
+    private var startupAttempts = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(
@@ -20,21 +22,7 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         window.minSize = NSSize(width: 500, height: 360)
         window.center()
 
-        address.placeholderString = "Workspace address"
-        address.setAccessibilityLabel("Workspace address")
-        address.target = self
-        address.action = #selector(connect)
-        address.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let toolbar = NSStackView(views: [
-            button("Back", #selector(goBack)),
-            button("Reload", #selector(reload)),
-            address,
-            button("Connect", #selector(connect)),
-            button("Open in Browser", #selector(openInBrowser))
-        ])
-        toolbar.spacing = 8
-        toolbar.edgeInsets = NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 12)
+        installMenus()
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
         status.setAccessibilityLabel("Connection status")
@@ -43,30 +31,73 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
 
         let content = NSView()
         window.contentView = content
-        for view in [toolbar, web, status] {
+        for view in [web, status] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
+        let height = status.heightAnchor.constraint(equalToConstant: 0)
+        statusHeight = height
         NSLayoutConstraint.activate([
-            toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            toolbar.topAnchor.constraint(equalTo: content.topAnchor),
-            web.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            web.topAnchor.constraint(equalTo: content.topAnchor),
             web.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            web.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
+            web.bottomAnchor.constraint(equalTo: status.topAnchor),
             status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
             status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -6)
+            status.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            height
         ])
-        address.stringValue = UserDefaults.standard.string(forKey: "workspaceOrigin") ?? fallback
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        connect()
+        connect(UserDefaults.standard.string(forKey: "workspaceOrigin") ?? fallback)
     }
 
-    private func button(_ title: String, _ action: Selector) -> NSButton {
-        NSButton(title: title, target: self, action: action)
+    private func installMenus() {
+        let menu = NSMenu()
+        NSApp.mainMenu = menu
+        let appMenu = NSMenuItem()
+        menu.addItem(appMenu)
+        appMenu.submenu = NSMenu(title: "Personal Workspace")
+        appMenu.submenu?.addItem(withTitle: "Quit Personal Workspace", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = NSMenuItem()
+        menu.addItem(edit)
+        edit.submenu = NSMenu(title: "Edit")
+        for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"),
+                                     ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
+                                     ("Select All", "selectAll:", "a")] {
+            edit.submenu?.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+
+        let workspace = NSMenuItem()
+        menu.addItem(workspace)
+        workspace.submenu = NSMenu(title: "Workspace")
+        for (title, action, key) in [("Server Settings…", #selector(settings), ","),
+            ("Reload", #selector(reload), "r"), ("Go Back", #selector(goBack), "["),
+            ("Open in Browser", #selector(openInBrowser), "")] {
+            workspace.submenu?.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
+    }
+
+    private func message(_ text: String) {
+        status.stringValue = text
+        statusHeight?.constant = text.isEmpty ? 0 : 25
+    }
+
+    @objc private func settings() {
+        let dialog = NSAlert()
+        dialog.messageText = "Workspace server"
+        dialog.informativeText = "Use the same workspace address on all your devices."
+        dialog.addButton(withTitle: "Connect")
+        dialog.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 330, height: 24))
+        field.stringValue = origin?.absoluteString ?? fallback
+        field.setAccessibilityLabel("Workspace address")
+        dialog.accessoryView = field
+        dialog.window.initialFirstResponder = field
+        dialog.beginSheetModal(for: window) { result in
+            if result == .alertFirstButtonReturn { self.connect(field.stringValue) }
+        }
     }
 
     private func baseURL(_ raw: String) -> URL? {
@@ -90,21 +121,21 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         return origin == target
     }
 
-    @objc private func connect() {
-        guard let target = baseURL(address.stringValue) else {
-            status.stringValue = "Enter an HTTPS workspace address or a loopback address on this Mac."
+    private func connect(_ value: String) {
+        guard let target = baseURL(value) else {
+            message("Enter an HTTPS workspace address or a loopback address on this Mac.")
             return
         }
         origin = target
-        address.stringValue = target.absoluteString
-        UserDefaults.standard.set(address.stringValue, forKey: "workspaceOrigin")
-        status.stringValue = "Connecting…"
+        startupAttempts = 0
+        UserDefaults.standard.set(target.absoluteString, forKey: "workspaceOrigin")
+        message("Opening workspace…")
         web.load(URLRequest(url: target))
     }
 
     @objc private func goBack() { web.goBack() }
     @objc private func reload() {
-        if web.url == nil { connect() }
+        if web.url == nil, let origin { connect(origin.absoluteString) }
         else { web.reload() }
     }
     @objc private func openInBrowser() {
@@ -131,7 +162,7 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         } else {
             decisionHandler(.cancel)
             if navigationAction.navigationType == .linkActivated { openExternal(url) }
-            else { status.stringValue = "To continue on another site, open the workspace in your browser." }
+            else { message("To continue on another site, use Workspace → Open in Browser.") }
         }
     }
 
@@ -139,7 +170,7 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         guard response.isForMainFrame, let url = response.response.url else { decisionHandler(.allow); return }
         guard sameWorkspace(url) else {
-            status.stringValue = "To continue on another site, open the workspace in your browser."
+            message("To continue on another site, use Workspace → Open in Browser.")
             decisionHandler(.cancel)
             return
         }
@@ -149,12 +180,32 @@ final class WorkspaceApp: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        status.stringValue = ""
+        message("")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled {
-            status.stringValue = "Could not connect. Check the address and make sure the workspace server is running."
+        let code = (error as NSError).code
+        guard code != NSURLErrorCancelled else { return }
+        guard code == NSURLErrorCannotConnectToHost, origin?.absoluteString == fallback,
+              startupAttempts < 6,
+              let launcher = UserDefaults.standard.string(forKey: "localLauncherPath"),
+              FileManager.default.isExecutableFile(atPath: launcher) else {
+            message("Could not open the workspace. Check Workspace → Server Settings or try Reload.")
+            return
+        }
+        if startupAttempts == 0, localServer?.isRunning != true {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher)
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do { try process.run(); localServer = process }
+            catch { message("Could not start the local workspace."); return }
+        }
+        startupAttempts += 1
+        message("Starting your workspace…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.origin?.absoluteString == self.fallback, let retryURL = self.origin else { return }
+            self.web.load(URLRequest(url: retryURL))
         }
     }
 
